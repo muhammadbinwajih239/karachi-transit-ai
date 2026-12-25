@@ -1,0 +1,11 @@
+route_code,route_name,vehicle_type,stop_order,stop_name,area_name,latitude,longitude,bidirectional,fare_pkr,fare_verified,fare_note,is_demo,verification_status,source_name
+DEMO-B01,DEMO Bus B-01 (Tower to NIPA Corridor),Bus,1,Merewether Tower,Tower / Old City,24.8480,67.0090,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-B01,DEMO Bus B-01 (Tower to NIPA Corridor),Bus,2,Saddar,Saddar,24.8532,67.0167,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-B01,DEMO Bus B-01 (Tower to NIPA Corridor),Bus,3,Numaish Chowrangi,Numaish,24.8731,67.0364,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-B01,DEMO Bus B-01 (Tower to NIPA Corridor),Bus,4,Hassan Square,Gulshan-e-Iqbal,24.9015,67.0739,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-B01,DEMO Bus B-01 (Tower to NIPA Corridor),Bus,5,NIPA Chowrangi,Gulshan-e-Iqbal,24.9173,67.0958,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-B02,DEMO Bus B-02 (Shahrah-e-Faisal Corridor),Bus,1,Saddar,Saddar,24.8532,67.0167,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-B02,DEMO Bus B-02 (Shahrah-e-Faisal Corridor),Bus,2,Tariq Road,PECHS,24.8660,67.0680,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-B02,DEMO Bus B-02 (Shahrah-e-Faisal Corridor),Bus,3,Drigh Road,Shahrah-e-Faisal,24.8712,67.0897,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-B02,DEMO Bus B-02 (Shahrah-e-Faisal Corridor),Bus,4,Karsaz,Shahrah-e-Faisal,24.8822,67.0944,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-B02,DEMO Bus B-02 (Shahrah-e-Faisal Corridor),Bus,5,Malir Halt,Malir / Airport Road,24.8845,67.1752,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample

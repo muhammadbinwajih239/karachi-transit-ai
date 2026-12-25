@@ -1,0 +1,9 @@
+route_code,route_name,vehicle_type,stop_order,stop_name,area_name,latitude,longitude,bidirectional,fare_pkr,fare_verified,fare_note,is_demo,verification_status,source_name
+DEMO-M01,DEMO Minibus M-01 (North-Central Loop),Minibus,1,Nazimabad,Nazimabad,24.9150,67.0300,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-M01,DEMO Minibus M-01 (North-Central Loop),Minibus,2,Liaquatabad,Liaquatabad,24.9038,67.0524,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-M01,DEMO Minibus M-01 (North-Central Loop),Minibus,3,Hassan Square,Gulshan-e-Iqbal,24.9015,67.0739,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-M01,DEMO Minibus M-01 (North-Central Loop),Minibus,4,Bahadurabad,Bahadurabad,24.8823,67.0674,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-M01,DEMO Minibus M-01 (North-Central Loop),Minibus,5,Tariq Road,PECHS,24.8660,67.0680,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-M02,DEMO Minibus M-02 (University Road Link),Minibus,1,Sohrab Goth,Federal B Area,24.9431,67.0918,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-M02,DEMO Minibus M-02 (University Road Link),Minibus,2,NIPA Chowrangi,Gulshan-e-Iqbal,24.9173,67.0958,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-M02,DEMO Minibus M-02 (University Road Link),Minibus,3,University Road Hub,University Road,24.9200,67.1100,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample

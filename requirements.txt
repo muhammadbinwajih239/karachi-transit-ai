@@ -1,0 +1,18 @@
+# Core web UI
+streamlit>=1.50.0
+
+# Data handling
+pandas>=2.2.0
+
+# Interactive maps (OpenStreetMap via Folium)
+folium>=0.17.0
+streamlit-folium>=0.23.0
+
+# Official Google Gemini Python SDK (replaces deprecated google-generativeai)
+google-genai>=1.0.0
+
+# Environment variable loading
+python-dotenv>=1.0.1
+
+# Automated testing
+pytest>=8.0.0

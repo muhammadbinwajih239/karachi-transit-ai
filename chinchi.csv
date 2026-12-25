@@ -1,0 +1,7 @@
+route_code,route_name,vehicle_type,stop_order,stop_name,area_name,latitude,longitude,bidirectional,fare_pkr,fare_verified,fare_note,is_demo,verification_status,source_name
+DEMO-CH01,DEMO Chinchi CH-01 (Clifton Feeder),Chinchi,1,Merewether Tower,Tower / Old City,24.8480,67.0090,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-CH01,DEMO Chinchi CH-01 (Clifton Feeder),Chinchi,2,Teen Talwar,Clifton,24.8339,67.0337,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-CH01,DEMO Chinchi CH-01 (Clifton Feeder),Chinchi,3,Clifton,Clifton,24.8167,67.0333,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-CH02,DEMO Chinchi CH-02 (PECHS Feeder),Chinchi,1,Numaish Chowrangi,Numaish,24.8731,67.0364,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-CH02,DEMO Chinchi CH-02 (PECHS Feeder),Chinchi,2,Bahadurabad,Bahadurabad,24.8823,67.0674,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-CH02,DEMO Chinchi CH-02 (PECHS Feeder),Chinchi,3,Karsaz,Shahrah-e-Faisal,24.8822,67.0944,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample

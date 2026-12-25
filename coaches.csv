@@ -1,0 +1,6 @@
+route_code,route_name,vehicle_type,stop_order,stop_name,area_name,latitude,longitude,bidirectional,fare_pkr,fare_verified,fare_note,is_demo,verification_status,source_name
+DEMO-C01,DEMO Coach C-01 (Clifton to Malir Express),Coach,1,Clifton,Clifton,24.8167,67.0333,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-C01,DEMO Coach C-01 (Clifton to Malir Express),Coach,2,Teen Talwar,Clifton,24.8339,67.0337,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-C01,DEMO Coach C-01 (Clifton to Malir Express),Coach,3,Saddar,Saddar,24.8532,67.0167,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-C01,DEMO Coach C-01 (Clifton to Malir Express),Coach,4,Korangi,Korangi,24.8300,67.1200,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample
+DEMO-C01,DEMO Coach C-01 (Clifton to Malir Express),Coach,5,Malir Halt,Malir / Airport Road,24.8845,67.1752,1,,0,Demo placeholder — reliable fare data not available,1,"DEMO DATA, NOT VERIFIED",Illustrative hackathon sample

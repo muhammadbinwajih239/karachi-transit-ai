@@ -1,0 +1,27 @@
+# Secrets and environment variables
+.env
+.env.local
+*.env
+
+# Local SQLite database and backups (auto-recreated or kept locally)
+data/*.db
+backups/
+*.db
+*.sqlite
+*.sqlite3
+
+# Python cache and virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Streamlit local secrets
+.streamlit/secrets.toml
+
+# OS files
+.DS_Store
+Thumbs.db

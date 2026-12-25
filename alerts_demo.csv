@@ -1,0 +1,4 @@
+title,description,location,source,published_at,expires_at,severity,is_verified,is_demo
+DEMO: Sample Construction Slowdown,"Illustrative example alert only — NOT a real road closure. Replace with verified alerts from official traffic advisories.",Numaish Chowrangi,DEMO PLACEHOLDER (not a live feed),2026-12-25T00:00:00,2027-01-31T23:59:59,Medium,0,1
+DEMO: Sample Event Diversion Notice,"Illustrative example alert only — NOT a live incident. Demonstrates how verified alerts appear once manually added.",Saddar,DEMO PLACEHOLDER (not a live feed),2026-12-25T00:00:00,2027-01-15T23:59:59,Low,0,1
+DEMO: Expired Sample Alert,"Illustrative expired alert kept to verify automatic expiry filtering.",Clifton,DEMO PLACEHOLDER (not a live feed),2026-11-01T08:00:00,2026-11-02T20:00:00,Low,0,1
