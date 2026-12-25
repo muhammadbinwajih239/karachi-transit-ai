@@ -6,7 +6,7 @@ pandas>=2.2.0
 
 # Interactive maps (OpenStreetMap via Folium)
 folium>=0.17.0
-streamlit-folium>=0.23.0
+streamlit-folium>=0.28.1
 
 # Official Google Gemini Python SDK (replaces deprecated google-generativeai)
 google-genai>=1.0.0
