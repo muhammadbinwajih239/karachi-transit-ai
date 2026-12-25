@@ -12,7 +12,7 @@ streamlit-folium>=0.23.0
 google-genai>=1.0.0
 
 # Environment variable loading
-python-dotenv>=1.0.1
+python-dotenv>=1.2.4
 
 # Automated testing
 pytest>=8.0.0
