@@ -17,6 +17,7 @@ from src.chatbot import (
 )
 from src.config import (
     VEHICLE_COLORS,
+    VEHICLE_DESCRIPTIONS,
     VEHICLE_LABELS,
     VEHICLE_TYPES,
     get_gemini_key_fingerprint,
@@ -65,12 +66,6 @@ NAV_PAGES = [
     ("Transport Information", "Transport Information"),
 ]
 
-VEHICLE_DESCRIPTIONS: Dict[str, str] = {
-    "Bus": "Major east–west and arterial city corridors.",
-    "Minibus": "Neighborhood loops and high-frequency connectors.",
-    "Coach": "Longer-distance express links across Karachi.",
-    "Chinchi": "Short feeder routes bridging local stops and hubs.",
-}
 
 
 def _init_session_state() -> None:
