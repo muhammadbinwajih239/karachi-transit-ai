@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="#overview">Overview</a> ·
-  <a href="#features">Features</a> ·
+  <a href="#features">Features</a> .
   <a href="#how-it-works">How it works</a> ·
   <a href="#technology-stack">Tech stack</a> ·
   <a href="#run-locally">Run locally</a> ·
