@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
+import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -181,6 +183,29 @@ def get_gemini_model() -> str:
     if len(model) >= 2 and model[0] == model[-1] and model[0] in ("'", '"'):
         model = model[1:-1].strip()
     return model if model else DEFAULT_GEMINI_MODEL
+
+
+def get_build_identifier() -> str:
+    """Return a short commit identifier when available, without requiring Git metadata."""
+    for variable in ("GIT_COMMIT", "SOURCE_VERSION", "COMMIT_SHA"):
+        value = os.getenv(variable, "").strip()
+        if re.fullmatch(r"[0-9a-fA-F]{7,40}", value):
+            return value[:12].lower()
+
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            cwd=BASE_DIR,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+    except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return "unknown"
+
+    value = result.stdout.strip()
+    return value.lower() if re.fullmatch(r"[0-9a-fA-F]{7,40}", value) else "unknown"
 
 
 def _get_streamlit_secret(name: str) -> str:

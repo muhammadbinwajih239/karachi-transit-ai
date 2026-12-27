@@ -20,6 +20,7 @@ from src.config import (
     VEHICLE_COLORS,
     VEHICLE_LABELS,
     VEHICLE_TYPES,
+    get_build_identifier,
     get_gemini_key_fingerprint,
     get_gemini_model,
 )
@@ -287,11 +288,12 @@ def _render_page_header(title: str, subtitle: str) -> None:
 
 def _render_footer() -> None:
     """Render a clean minimal footer with truthful status and admin link."""
+    build_identifier = html.escape(get_build_identifier())
     st.markdown(
-        """
+        f"""
         <div class="kt-footer">
             <span><strong>Karachi Transit AI</strong> · Built with Python, Streamlit, SQLite, Folium &amp; Google Gemini SDK</span>
-            <span>No live vehicle tracking or live traffic feed · Demo records are clearly labeled</span>
+            <span>No live vehicle tracking or live traffic feed · Demo records are clearly labeled · Build {build_identifier}</span>
         </div>
         """,
         unsafe_allow_html=True,

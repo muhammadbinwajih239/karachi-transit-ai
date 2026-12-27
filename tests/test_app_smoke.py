@@ -7,6 +7,7 @@ from pathlib import Path
 import folium
 from streamlit.testing.v1 import AppTest
 
+from src.config import get_build_identifier
 from src.database import get_alerts, init_db, load_routes_flat_df
 from src.map_view import build_journey_map, build_network_map
 from src.route_finder import find_routes
@@ -14,6 +15,11 @@ from src.route_finder import find_routes
 
 def _app_path() -> str:
     return str(Path(__file__).resolve().parent.parent / "app.py")
+
+
+def test_build_identifier_uses_commit_environment_value(monkeypatch) -> None:
+    monkeypatch.setenv("GIT_COMMIT", "ABCDEF0123456789")
+    assert get_build_identifier() == "abcdef012345"
 
 
 def test_folium_maps_render_cleanly(tmp_path: Path) -> None:
@@ -39,6 +45,7 @@ def test_home_route_search_and_navigation(monkeypatch) -> None:
     at = AppTest.from_file(_app_path(), default_timeout=20).run()
     assert not at.exception
     assert at.session_state["active_page"] == "Home"
+    assert any("Build" in element.value for element in at.markdown)
 
     # Clicking "Find My Route" searches default Tower -> NIPA and navigates to Plan Journey
     find_btn = next(b for b in at.button if "Find My Route" in b.label)
