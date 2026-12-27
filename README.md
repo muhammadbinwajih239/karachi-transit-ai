@@ -33,9 +33,9 @@
 
 The project focuses on a practical problem faced by commuters: finding a possible route between two places can be difficult when information is fragmented, route connections are unclear, or travel guidance is not easy to understand.
 
-The platform lets a user choose an origin and destination, explore available direct or one-transfer journey options, view a map of the selected journey, and ask transport-related questions in **English or Roman Urdu**.
+The platform lets a user choose an origin and destination, explore available direct, one-transfer, or supported two-transfer journey options, view a map of the selected journey, and ask transport-related questions in **English or Roman Urdu**.
 
-> **Project status:** This is a working prototype / hackathon project. The bundled transport records are illustrative demo data, not an official or verified live Karachi transport feed. Read [Data transparency & limitations](#data-transparency--limitations) before using or presenting the route information.
+> **Project status:** This is a working prototype, not a complete or live Karachi transport feed. It includes seven illustrative demo routes, 81 routes from a 2024 academic dataset marked unverified, and 20 SMTA source-published records in locally populated databases. None of the 101 imported route records are independently verified. Read [Data transparency & limitations](#data-transparency--limitations) before using the route information.
 
 ### Project at a glance
 
@@ -45,13 +45,13 @@ The platform lets a user choose an origin and destination, explore available dir
 | **Purpose** | AI-assisted public transport journey planning |
 | **Primary users** | Karachi commuters and people exploring local transport routes |
 | **Interface** | Streamlit web application |
-| **Route search** | Direct and one-transfer journey options |
+| **Route search** | Direct, one-transfer, and supported two-transfer options |
 | **Languages** | English and Roman Urdu guidance |
 | **AI integration** | Google Gemini API, when configured |
 | **Mapping** | Folium and OpenStreetMap |
 | **Database** | SQLite |
 
-**Live demo:** Not published yet. A public deployment URL will be added here once the application is deployed and verified.
+**Live demo:** [karachi-transit-ai-p4a4casb5flatszw8hvmtb.streamlit.app](https://karachi-transit-ai-p4a4casb5flatszw8hvmtb.streamlit.app/) (deployment status should be checked independently; local Git pushes do not guarantee that Cloud has finished redeploying).
 
 **Repository:** [github.com/muhammadbinwajih239/karachi-transit-ai](https://github.com/muhammadbinwajih239/karachi-transit-ai)
 
@@ -74,8 +74,9 @@ The goal is to make transport information easier to explore and understand, whil
 ### 1. Journey planning
 
 - Select a starting location and destination from the stops available in the local dataset.
-- Search for direct journey options.
-- Explore supported one-transfer connections.
+- Search for direct and supported connecting journeys (up to two transfers).
+- Only use shared stop identifiers or independently verified walking transfers as connections. Coordinate-proximity candidates are not treated as pedestrian paths.
+- Demo routes are excluded from ordinary passenger journey searches.
 - Compare the journey options returned by the route-finding logic.
 - View journey details such as route legs, stops, and transfer information.
 - Keep fare information transparent: unverified fares are not presented as confirmed prices.
@@ -113,6 +114,8 @@ The goal is to make transport information easier to explore and understand, whil
 
 - Access separate administrative tools from the Transport Information area.
 - Import route information from CSV files with validation.
+- Import the bundled CC BY 4.0 Habib University / Zenodo dataset.
+- Import locally supplied SMTA route pages when available; the official directory is linked for reference, but no redistribution license for cached pages is assumed.
 - Export route data for review.
 - Manage route metadata and alert records.
 - Inspect stored stops and GPS coordinates.
@@ -123,7 +126,7 @@ Administrative actions change the local application database. They do not publis
 
 ## How it works
 
-1. **Load data:** The application reads the bundled CSV inputs and initializes a local SQLite database.
+1. **Load data:** The application initializes SQLite with demo CSV inputs and imports the bundled CC BY 4.0 Zenodo dataset once when no real routes are present.
 2. **Choose locations:** The user selects an origin and destination from the available stops.
 3. **Find a journey:** The route-finding module searches the stored route records for direct and supported one-transfer options.
 4. **Explore the map:** The mapping module displays the route network or the selected journey.
@@ -355,9 +358,14 @@ The application can be deployed using [Streamlit Community Cloud](https://share.
 
 ### Gemini configuration on a hosted deployment
 
-The current configuration module reads `GEMINI_API_KEY` and `GEMINI_MODEL` from environment variables using `os.getenv`. A local `.env` file is not part of the deployment.
+Configuration reads local environment variables (including `.env`) first, then Streamlit secrets. On Community Cloud, open **App settings → Secrets** and add:
 
-Streamlit Community Cloud exposes configured values through its secrets interface. The current application does not yet read `st.secrets` directly, so adding a key to the Cloud secrets form alone will not enable Gemini. The app can still run using its offline fallback. To enable Gemini on Community Cloud, the application configuration must first be updated to read the platform's secrets securely, or the hosting environment must provide the expected environment variables.
+```toml
+GEMINI_API_KEY = "your-real-key"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+```
+
+Never commit `secrets.toml` or a real key. Gemini remains optional; without a configured key the application uses its offline fallback.
 
 Do not put an API key in this README, in source code, or in a public GitHub file.
 
@@ -399,7 +407,11 @@ A passing CI workflow confirms that the automated test suite passed for that com
 
 Accuracy matters for transport information. This project deliberately distinguishes application functionality from real-world data verification.
 
-- The bundled route and alert CSV files contain **illustrative demo records**.
+- The built-in route and alert CSVs contain **illustrative demo records** and are not operating transport services.
+- The included Habib University dataset (Pasta, Khan & Aslam, 2024; DOI [10.5281/zenodo.13951512](https://doi.org/10.5281/zenodo.13951512)) is licensed **CC BY 4.0** and must be attributed. Its routes are unverified and may be outdated.
+- SMTA route records are authority-published, not independently verified. Cached official web pages are not bundled because a redistribution license was not established.
+- There are no independently verified operational routes. Minibus and Chinchi coverage is incomplete; do not interpret absence of records as absence of service.
+- Coordinate-derived proximity links do not establish pedestrian access and are not used as walking transfers.
 - Demo route codes and sample stop sequences must not be treated as official operating routes.
 - The project does not currently provide live vehicle GPS tracking.
 - The project does not currently connect to a live traffic feed.
@@ -416,7 +428,8 @@ Before using this system for real commuting decisions, replace demo inputs with 
 
 - Never commit `.env`, API keys, tokens, passwords, or private credentials.
 - If a key is exposed, revoke or rotate it immediately. Removing the file in a later commit does not remove it from previous Git history.
-- Keep local SQLite databases and backups out of Git unless there is a deliberate, reviewed reason to publish a sanitized dataset.
+- Keep local SQLite databases and backups out of Git. Local SQLite may contain passenger search history, favourites, feedback, alerts, or admin edits.
+- Streamlit Community Cloud local filesystem storage is not a durable user-data service. Favourites, recent searches, feedback, and local admin edits may be lost when the app instance is replaced. No persistent PostgreSQL/Supabase service is configured.
 - Report vulnerabilities privately where possible. See [SECURITY.md](SECURITY.md).
 
 ---

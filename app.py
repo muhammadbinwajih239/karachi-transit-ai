@@ -16,34 +16,54 @@ from src.chatbot import (
     verify_gemini_connection,
 )
 from src.config import (
+    ZENODO_DIR,
     VEHICLE_COLORS,
-    VEHICLE_DESCRIPTIONS,
     VEHICLE_LABELS,
     VEHICLE_TYPES,
     get_gemini_key_fingerprint,
     get_gemini_model,
 )
 from src.database import (
+    add_stop_alias,
+    add_or_update_stop_admin,
     add_alert,
     build_csv_template,
     delete_alert,
     delete_route,
     export_routes_csv,
+    export_sqlite_backup,
     get_alerts,
     get_all_stops,
+    has_real_routes,
+    get_stop_aliases_map,
+    get_data_quality_report,
+    get_data_sources,
+    get_stops_catalog,
+    get_stop_aliases_df,
+    get_verification_history,
     get_database_stats,
     import_routes_dataframe,
     init_db,
     load_routes_flat_df,
     load_routes_summary_df,
     update_route_metadata,
+    save_recent_search,
+    get_recent_searches,
+    add_favourite,
+    get_favourites,
+    remove_favourite,
+    submit_passenger_feedback,
+    get_walking_transfers,
 )
+from src.importers import run_all_open_imports
+from src.importers import import_zenodo_dataset
 from src.map_view import build_journey_map, build_network_map
 from src.route_finder import (
     JourneyOption,
     extract_origin_destination,
     find_routes,
 )
+from src.stop_matcher import extract_and_resolve_trip
 from src.styles import KARACHI_CSS
 
 # --- Page Config & Styles ---
@@ -57,6 +77,12 @@ st.markdown(KARACHI_CSS, unsafe_allow_html=True)
 
 # Ensure SQLite schema and clearly labeled DEMO CSV seed data exist
 init_db()
+zenodo_files = (
+    ZENODO_DIR / "karachi_bus_network_node_data.csv",
+    ZENODO_DIR / "karachi_bus_network_edge_list.csv",
+)
+if all(path.is_file() for path in zenodo_files) and not has_real_routes():
+    import_zenodo_dataset()
 
 NAV_PAGES = [
     ("Home", "Home"),
@@ -66,6 +92,17 @@ NAV_PAGES = [
     ("Transport Information", "Transport Information"),
 ]
 
+VEHICLE_DESCRIPTIONS: Dict[str, str] = {
+    "BRT": "Green Line and Orange Line rapid transit corridors.",
+    "People's Bus": "Sindh Mass Transit Authority red urban bus routes.",
+    "Pink Bus": "Dedicated Pink Bus routes.",
+    "EV Bus": "Electric bus corridors across Karachi.",
+    "Double Decker": "Double Decker urban routes.",
+    "Bus": "Major east–west and arterial city corridors.",
+    "Minibus": "Neighborhood loops and high-frequency connectors.",
+    "Coach": "Longer-distance express links across Karachi.",
+    "Chinchi": "Short feeder routes bridging local stops and hubs.",
+}
 
 
 def _init_session_state() -> None:
@@ -161,7 +198,15 @@ def _clear_select_widget_keys() -> None:
 
 def _run_route_search(origin: str, destination: str, vehicle_types: List[str]) -> None:
     """Execute the deterministic route finder and cache results in session state."""
-    results = find_routes(routes_df, origin, destination, vehicle_types=vehicle_types)
+    results = find_routes(
+        routes_df,
+        origin,
+        destination,
+        vehicle_types=vehicle_types,
+        include_demo=False,
+        walking_transfers=get_walking_transfers(),
+    )
+    save_recent_search(origin, destination)
     st.session_state["origin_input"] = origin
     st.session_state["dest_input"] = destination
     st.session_state["last_origin"] = origin
@@ -307,9 +352,8 @@ def _render_home_page() -> None:
     demo_alerts = int(db_stats["active_alerts"]) - verified_alerts
 
     data_chip = (
-        '<span class="kt-hero-demo-tag">● DEMO DATA ACTIVE · NOT VERIFIED</span>'
-        if verified_routes == 0
-        else f'<span class="kt-hero-verified-tag">● {verified_routes} Verified · {demo_routes} Demo</span>'
+        f'<span class="kt-hero-verified-tag">● {db_stats["real_routes"]} imported routes · '
+        f'{db_stats["source_published_routes"]} source-published</span>'
     )
 
     st.markdown(
@@ -415,11 +459,11 @@ def _render_home_page() -> None:
                                 )
                             _open_journey_search(orig, dest)
 
-    # Curated Hackathon Demo Trips (Direct, 1-Transfer, Multi-mode)
+    # Source-attributed popular route searches
     sample_trips = [
-        ("Direct Bus", "Tower → NIPA", "Merewether Tower", "NIPA Chowrangi", "DEMO-B01 · 4 stops · 0 transfers", "#0D9488"),
-        ("1-Transfer", "Clifton → NIPA", "Clifton", "NIPA Chowrangi", "Transfer via Saddar or Tower", "#D97706"),
-        ("1-Transfer", "Nazimabad → Malir", "Nazimabad", "Malir Halt", "Minibus → Bus at Tariq Road", "#0A1628"),
+        ("Popular Search", "Tower → NIPA", "Merewether Tower", "NIPA Chowrangi", "Database search", "#0D9488"),
+        ("Popular Search", "Clifton → NIPA", "Clifton", "NIPA Chowrangi", "Database search", "#D97706"),
+        ("Popular Search", "Saddar → Malir", "Saddar", "Malir Halt", "Database search", "#0A1628"),
     ]
     valid_samples = [t for t in sample_trips if t[2] in all_stops and t[3] in all_stops]
     if valid_samples:
@@ -430,7 +474,6 @@ def _render_home_page() -> None:
                     f"""
                     <div class="kt-sample-meta" style="border-top: 4px solid {accent};">
                         <span class="kt-badge" style="background:{accent};">{html.escape(tag)}</span>
-                        <span class="kt-badge kt-badge-demo">DEMO</span>
                         <div style="font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:1.05rem;color:#0A1628;margin-top:0.35rem;">
                             {html.escape(title)}
                         </div>
@@ -443,6 +486,45 @@ def _render_home_page() -> None:
                 )
                 if st.button("Explore Route", key=f"sample_{orig}_{dest}", width="stretch"):
                     _open_journey_search(orig, dest)
+
+    recent = get_recent_searches(limit=4)
+    favourites = get_favourites()
+    if recent or favourites:
+        st.markdown(
+            """
+            <div class="kt-section-head">
+                <div>
+                    <div class="kt-section-title">Your Recent &amp; Favourite Journeys</div>
+                    <div class="kt-section-sub">Stored locally on this device, without account registration</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        r1, r2 = st.columns(2, gap="medium")
+        with r1:
+            st.markdown("**Recent searches**")
+            if not recent:
+                st.caption("No recent searches yet.")
+            for item in recent:
+                if st.button(
+                    f"{item['origin_name']} → {item['destination_name']}",
+                    key=f"recent_{item['origin_name']}_{item['destination_name']}",
+                    width="stretch",
+                ):
+                    _open_journey_search(item["origin_name"], item["destination_name"])
+        with r2:
+            st.markdown("**Saved favourites**")
+            if not favourites:
+                st.caption("Save a journey from the route planner.")
+            for fav in favourites[:4]:
+                if fav["favourite_type"] == "journey":
+                    if st.button(
+                        f"{fav['origin_name']} → {fav['destination_name']}",
+                        key=f"fav_{fav['id']}",
+                        width="stretch",
+                    ):
+                        _open_journey_search(fav["origin_name"], fav["destination_name"])
 
     # Compact Honest Statistics Section (Explicitly distinguishing Demo vs Verified)
     st.markdown(
@@ -564,12 +646,19 @@ def _render_journey_card(journey: JourneyOption, idx: int, is_selected: bool) ->
     transfer_badge = (
         '<span class="kt-badge kt-badge-direct">DIRECT</span>'
         if journey.transfer_count == 0
-        else '<span class="kt-badge kt-badge-transfer">1 TRANSFER</span>'
+        else f'<span class="kt-badge kt-badge-transfer">{journey.transfer_count} TRANSFER{"S" if journey.transfer_count != 1 else ""}</span>'
     )
-    ver_badge = (
-        '<span class="kt-badge kt-badge-demo">DEMO DATA, NOT VERIFIED</span>'
-        if journey.has_demo_data
-        else '<span class="kt-badge kt-badge-verified">VERIFIED</span>'
+    if journey.has_demo_data:
+        ver_badge = '<span class="kt-badge kt-badge-demo">DEMO DATA, NOT VERIFIED</span>'
+    elif journey.verification_label == "Independently verified":
+        ver_badge = '<span class="kt-badge kt-badge-verified">INDEPENDENTLY VERIFIED</span>'
+    elif journey.verification_label == "Source-published":
+        ver_badge = '<span class="kt-badge kt-badge-transfer">SOURCE-PUBLISHED - NOT INDEPENDENTLY VERIFIED</span>'
+    else:
+        ver_badge = '<span class="kt-badge kt-badge-demo">UNVERIFIED / NOT CURRENTLY CONFIRMED</span>'
+    freshness_badge = (
+        f'<div style="font-size:0.72rem;color:#64748B;margin-top:0.35rem;">'
+        f'Freshness: {html.escape(journey.freshness_label)}</div>'
     )
 
     legs_html = []
@@ -602,6 +691,7 @@ def _render_journey_card(journey: JourneyOption, idx: int, is_selected: bool) ->
                 <div class="kt-route-title">Option {idx + 1}{html.escape(selected_tag)}</div>
                 <div>{transfer_badge}{ver_badge}</div>
             </div>
+            {freshness_badge}
             {''.join(legs_html)}
             <div class="kt-fare-row">
                 <span style="color:#475569;font-weight:600;">Estimated Fare</span>
@@ -631,6 +721,16 @@ def _render_journey_card(journey: JourneyOption, idx: int, is_selected: bool) ->
             st.session_state["active_page"] = "AI Assistant"
             st.rerun()
     with b_exp:
+        if st.button("★ Save", key=f"save_journey_{idx}", width="stretch"):
+            ok, message = add_favourite(
+                favourite_type="journey",
+                origin=journey.origin,
+                destination=journey.destination,
+                route_code=journey.legs[0].route_code,
+                label=f"{journey.origin} → {journey.destination}",
+            )
+            if ok:
+                st.toast(message)
         with st.expander("Stops & Easy Steps"):
             for step in journey.plain_steps:
                 st.write(step)
@@ -787,11 +887,33 @@ def _handle_chat_message(user_text: str) -> None:
     """Ground a natural-language question in real route finder results and reply safely."""
     st.session_state["chat_messages"].append({"role": "user", "content": user_text})
 
-    matched_origin, matched_dest = extract_origin_destination(user_text, all_stops)
+    stop_catalog = get_stops_catalog(include_demo=True)
+    stop_aliases = get_stop_aliases_map()
+    origin_resolution, dest_resolution = extract_and_resolve_trip(
+        user_text,
+        stop_catalog,
+        aliases_map=stop_aliases,
+    )
+    matched_origin = (
+        origin_resolution.matched_stop.stop_name
+        if origin_resolution and origin_resolution.status == "resolved" and origin_resolution.matched_stop
+        else None
+    )
+    matched_dest = (
+        dest_resolution.matched_stop.stop_name
+        if dest_resolution and dest_resolution.status == "resolved" and dest_resolution.matched_stop
+        else None
+    )
     matched_journeys: List[JourneyOption] = []
 
     if matched_origin and matched_dest:
-        matched_journeys = find_routes(routes_df, matched_origin, matched_dest)
+        matched_journeys = find_routes(
+            routes_df,
+            matched_origin,
+            matched_dest,
+            include_demo=False,
+            walking_transfers=get_walking_transfers(),
+        )
     elif (
         not matched_origin
         and st.session_state["has_searched"]
@@ -809,6 +931,8 @@ def _handle_chat_message(user_text: str) -> None:
         journeys=matched_journeys,
         active_alerts=active_alerts,
         vehicle_counts=db_stats["by_type"],
+        origin_resolution=origin_resolution,
+        dest_resolution=dest_resolution,
     )
 
     reply, _ = generate_chat_reply(
@@ -1029,6 +1153,52 @@ def _render_admin_database_section() -> None:
         unsafe_allow_html=True,
     )
 
+    quality = get_data_quality_report()
+    q1, q2, q3, q4 = st.columns(4)
+    q1.metric("Total routes", quality["total_routes_all"], f"{quality['real_routes']} real")
+    q2.metric("Total stops", quality["total_stops"], f"{quality['stops_with_coords']} geocoded")
+    q3.metric("Missing stop coordinates", quality["stops_missing_coords"])
+    q4.metric("Records needing review", quality["records_needing_review"])
+
+    with st.expander("Data quality details"):
+        st.write(
+            {
+                "routes_with_missing_stops": len(quality["routes_missing_stops"]),
+                "routes_with_missing_coordinates": len(quality["routes_with_missing_coords"]),
+                "duplicate_stop_names": len(quality["duplicate_stop_names"]),
+                "verified_fares": quality["verified_fares"],
+                "aliases": quality["alias_count"],
+                "verified_walking_transfers": quality["walking_transfer_count"],
+            }
+        )
+        if quality["missing_coords_stops"]:
+            st.dataframe(pd.DataFrame(quality["missing_coords_stops"]), width="stretch", hide_index=True)
+        if quality["routes_missing_stops"]:
+            st.dataframe(pd.DataFrame(quality["routes_missing_stops"]), width="stretch", hide_index=True)
+        if quality["duplicate_stop_names"]:
+            st.dataframe(pd.DataFrame(quality["duplicate_stop_names"]), width="stretch", hide_index=True)
+
+    with st.expander("Open source imports"):
+        st.caption("Runs the idempotent Zenodo and SMTA importers already downloaded in data/raw.")
+        if st.button("Import Open Zenodo + SMTA Data", key="admin_open_import"):
+            report = run_all_open_imports()
+            st.json(report)
+            st.rerun()
+
+    with st.expander("Backup and provenance"):
+        if st.button("Export SQLite backup", key="admin_export_backup"):
+            ok, message, path = export_sqlite_backup()
+            if ok:
+                st.success(message)
+            else:
+                st.error(message)
+        sources = get_data_sources()
+        if not sources.empty:
+            st.dataframe(sources, width="stretch", hide_index=True)
+        history = get_verification_history(limit=30)
+        if not history.empty:
+            st.dataframe(history, width="stretch", hide_index=True)
+
     exp_cols = st.columns(4)
     for col, vt in zip(exp_cols, VEHICLE_TYPES):
         with col:
@@ -1165,6 +1335,70 @@ def _render_admin_database_section() -> None:
                         else:
                             st.error(msg)
 
+    stop_catalog = get_stops_catalog()
+    with st.expander("Add or edit stops and aliases"):
+        stop_options = ["Add new stop"] + [f"{row['id']} — {row['canonical_name']}" for row in stop_catalog]
+        selected_stop = st.selectbox("Stop", options=stop_options, key="admin_stop_select")
+        selected_id = None
+        current = None
+        if selected_stop != "Add new stop":
+            selected_id = int(str(selected_stop).split(" — ", 1)[0])
+            current = next((row for row in stop_catalog if int(row["id"]) == selected_id), None)
+
+        stop_name = st.text_input("Canonical stop name", value=str(current["canonical_name"]) if current else "")
+        area_name = st.text_input("Area / locality", value=str(current["area_name"] or "") if current else "")
+        current_lat = current["latitude"] if current else None
+        current_lon = current["longitude"] if current else None
+        lat_text = st.text_input("Latitude (leave blank if unknown)", value="" if current_lat is None else str(current_lat))
+        lon_text = st.text_input("Longitude (leave blank if unknown)", value="" if current_lon is None else str(current_lon))
+        verification_status = st.text_input(
+            "Verification status",
+            value=str(current["verification_status"] or "Unverified") if current else "Unverified",
+        )
+        stop_notes = st.text_area("Evidence / notes", value=str(current["notes"] or "") if current else "")
+
+        if st.button("Save stop", key="admin_save_stop"):
+            try:
+                latitude = float(lat_text.strip()) if lat_text.strip() else None
+                longitude = float(lon_text.strip()) if lon_text.strip() else None
+            except ValueError:
+                st.error("Latitude and longitude must be valid numbers or blank.")
+            else:
+                ok, message = add_or_update_stop_admin(
+                    canonical_name=stop_name,
+                    area_name=area_name,
+                    latitude=latitude,
+                    longitude=longitude,
+                    verification_status=verification_status,
+                    notes=stop_notes,
+                    stop_id=selected_id,
+                )
+                if ok:
+                    st.success(message)
+                    st.rerun()
+                else:
+                    st.error(message)
+
+        if selected_id is not None:
+            alias_text = st.text_input("Alternative name / Roman Urdu / Urdu alias", key="admin_stop_alias")
+            alias_language = st.selectbox("Alias language", ["en", "roman_ur", "ur"], key="admin_alias_language")
+            if st.button("Add alias", key="admin_add_alias"):
+                ok, message = add_stop_alias(
+                    stop_id=selected_id,
+                    alias_text=alias_text,
+                    language=alias_language,
+                    source="admin",
+                )
+                if ok:
+                    st.success(message)
+                    st.rerun()
+                else:
+                    st.error(message)
+
+        aliases_df = get_stop_aliases_df()
+        if not aliases_df.empty:
+            st.dataframe(aliases_df, width="stretch", hide_index=True)
+
     with st.expander("Inspect all raw stops & GPS coordinates"):
         st.dataframe(routes_df, width="stretch", hide_index=True)
 
@@ -1175,6 +1409,44 @@ def _render_transport_info_page() -> None:
         "Transport Information",
         "Overview of Karachi's transit modes, corridor directory, and our verified-data policy.",
     )
+
+    with st.container(border=True):
+        directory_query = st.text_input(
+            "Search routes, route numbers, areas or stops",
+            placeholder="Example: R1, Gulshan, NIPA Chowrangi",
+            key="directory_search",
+        )
+        if directory_query.strip():
+            query = directory_query.strip().lower()
+            search_summary = load_routes_summary_df(include_demo=False)
+            if not search_summary.empty:
+                mask = (
+                    search_summary["route_code"].fillna("").str.lower().str.contains(query, regex=False)
+                    | search_summary["route_name"].fillna("").str.lower().str.contains(query, regex=False)
+                    | search_summary["start_stop"].fillna("").str.lower().str.contains(query, regex=False)
+                    | search_summary["end_stop"].fillna("").str.lower().str.contains(query, regex=False)
+                )
+                matches = search_summary[mask]
+                if matches.empty:
+                    st.info("No source records match that route or area.")
+                else:
+                    st.dataframe(
+                        matches[
+                            ["route_code", "route_name", "vehicle_type", "start_stop", "end_stop", "stop_count", "source_name"]
+                        ].rename(
+                            columns={
+                                "route_code": "Route",
+                                "route_name": "Name",
+                                "vehicle_type": "Vehicle",
+                                "start_stop": "From",
+                                "end_stop": "To",
+                                "stop_count": "Stops",
+                                "source_name": "Source",
+                            }
+                        ),
+                        width="stretch",
+                        hide_index=True,
+                    )
 
     # 4 Clean Vehicle Overview Cards
     v_cols = st.columns(4, gap="medium")
@@ -1266,6 +1538,51 @@ def _render_transport_info_page() -> None:
             """,
             unsafe_allow_html=True,
         )
+
+    st.markdown(
+        """
+        <div class="kt-section-head">
+            <div>
+                <div class="kt-section-title">Areas Directory</div>
+                <div class="kt-section-sub">Browse major localities represented in the current route database</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    area_names = sorted(
+        {
+            str(row.get("area_name") or "").strip()
+            for row in get_stops_catalog(include_demo=False)
+            if str(row.get("area_name") or "").strip()
+        }
+    )
+    if area_names:
+        area_cols = st.columns(4)
+        for idx, area in enumerate(area_names[:20]):
+            with area_cols[idx % 4]:
+                st.caption(area)
+    else:
+        st.caption("Area metadata is limited in the currently imported datasets.")
+
+    with st.expander("Report incorrect information or suggest a stop"):
+        feedback_type = st.selectbox(
+            "Feedback type",
+            ["Report incorrect route", "Suggest missing stop", "Suggest route correction", "General feedback"],
+            key="passenger_feedback_type",
+        )
+        feedback_stop = st.text_input("Related stop (optional)", key="passenger_feedback_stop")
+        feedback_text = st.text_area("Details", key="passenger_feedback_text")
+        if st.button("Submit for review", key="passenger_feedback_submit"):
+            ok, message = submit_passenger_feedback(
+                feedback_type=feedback_type,
+                stop_name=feedback_stop,
+                message=feedback_text,
+            )
+            if ok:
+                st.success(message)
+            else:
+                st.error(message)
 
     # Isolated Admin / Data Management Gate
     st.divider()

@@ -1,34 +1,44 @@
-# Environment variables and credentials
+# Secrets and environment variables
 .env
 .env.*
 !.env.example
+.env.local
 *.env
 
-# Python bytecode and caches
+# Local SQLite database and backups (auto-recreated or kept locally)
+data/*.db
+backups/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+
+# Python cache and virtual environments
 __pycache__/
 *.py[cod]
 *$py.class
+.venv/
+venv/
+env/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
 .coverage
 htmlcov/
 
-# Virtual environments
-.venv/
-venv/
-env/
-
-# Local application data
-data/*.db
-data/*.sqlite
-data/*.sqlite3
-backups/
-
-# Streamlit secrets
+# Streamlit local secrets
 .streamlit/secrets.toml
 
-# Editors and operating systems
+# Local logs and temporary output
+*.log
+*.tmp
+*.temp
+
+# Locally downloaded SMTA web pages have no established redistribution license
+data/raw/smta/
+
+# OS files
 .DS_Store
 Thumbs.db
 *.swp

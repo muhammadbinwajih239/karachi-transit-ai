@@ -258,6 +258,33 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             is_verified INTEGER NOT NULL DEFAULT 0,
             is_demo INTEGER NOT NULL DEFAULT 1
         );
+
+        CREATE TABLE IF NOT EXISTS passenger_favourites (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            favourite_type TEXT NOT NULL,
+            origin_name TEXT DEFAULT '',
+            destination_name TEXT DEFAULT '',
+            route_code TEXT DEFAULT '',
+            label TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS recent_searches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            origin_name TEXT NOT NULL,
+            destination_name TEXT NOT NULL,
+            searched_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS passenger_feedback (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            feedback_type TEXT NOT NULL,
+            route_code TEXT DEFAULT '',
+            stop_name TEXT DEFAULT '',
+            message TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Open',
+            created_at TEXT NOT NULL
+        );
         """
     )
 
@@ -1214,7 +1241,7 @@ def build_verified_walking_transfers(
     max_distance_meters: float = 250.0,
     db_path: Path = DB_PATH,
 ) -> int:
-    """Create explicit walking transfers ONLY between real non-demo stops verified <= max_distance_meters apart."""
+    """Create coordinate-derived proximity candidates, never as pedestrian-verified links."""
     with _connect(db_path) as conn:
         stops = conn.execute(
             """
@@ -1226,7 +1253,13 @@ def build_verified_walking_transfers(
             """
         ).fetchall()
 
-        conn.execute("DELETE FROM stop_transfers WHERE transfer_type = 'walking' AND verification_status = 'Coordinate-derived'")
+        conn.execute(
+            """
+            DELETE FROM stop_transfers
+            WHERE transfer_type = 'walking'
+              AND verification_status LIKE 'Coordinate-derived%'
+            """
+        )
         inserted = 0
         items = [dict(s) for s in stops]
         for i in range(len(items)):
@@ -1244,14 +1277,14 @@ def build_verified_walking_transfers(
                     conn.execute(
                         """
                         INSERT OR REPLACE INTO stop_transfers (from_stop_id, to_stop_id, transfer_type, distance_meters, walking_note, verification_status, source_id)
-                        VALUES (?, ?, 'walking', ?, ?, 'Coordinate-derived', ?)
+                        VALUES (?, ?, 'walking', ?, ?, 'Coordinate-derived, not pedestrian-verified', ?)
                         """,
                         (a["id"], b["id"], dist_r, note_ab, a["source_id"]),
                     )
                     conn.execute(
                         """
                         INSERT OR REPLACE INTO stop_transfers (from_stop_id, to_stop_id, transfer_type, distance_meters, walking_note, verification_status, source_id)
-                        VALUES (?, ?, 'walking', ?, ?, 'Coordinate-derived', ?)
+                        VALUES (?, ?, 'walking', ?, ?, 'Coordinate-derived, not pedestrian-verified', ?)
                         """,
                         (b["id"], a["id"], dist_r, note_ba, b["source_id"]),
                     )
@@ -1397,6 +1430,92 @@ def export_routes_csv(
         return build_csv_template()
     export_cols = [c for c in REQUIRED_ROUTE_CSV_COLUMNS if c in df.columns]
     return df[export_cols].to_csv(index=False).encode("utf-8")
+
+
+def save_recent_search(origin: str, destination: str, db_path: Path = DB_PATH) -> None:
+    now = _now_iso()
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            DELETE FROM recent_searches
+            WHERE origin_name = ? AND destination_name = ?
+            """,
+            (origin, destination),
+        )
+        conn.execute(
+            "INSERT INTO recent_searches (origin_name, destination_name, searched_at) VALUES (?, ?, ?)",
+            (origin, destination, now),
+        )
+        conn.execute(
+            "DELETE FROM recent_searches WHERE id NOT IN (SELECT id FROM recent_searches ORDER BY searched_at DESC LIMIT 8)"
+        )
+
+
+def get_recent_searches(limit: int = 8, db_path: Path = DB_PATH) -> List[Dict[str, object]]:
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT origin_name, destination_name, searched_at FROM recent_searches ORDER BY searched_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_favourite(
+    favourite_type: str,
+    origin: str = "",
+    destination: str = "",
+    route_code: str = "",
+    label: str = "",
+    db_path: Path = DB_PATH,
+) -> Tuple[bool, str]:
+    if favourite_type not in {"location", "journey", "route"}:
+        return False, "Invalid favourite type."
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO passenger_favourites
+                (favourite_type, origin_name, destination_name, route_code, label, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (favourite_type, origin, destination, route_code, label or origin or route_code, _now_iso()),
+        )
+    return True, "Saved to favourites."
+
+
+def get_favourites(db_path: Path = DB_PATH) -> List[Dict[str, object]]:
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, favourite_type, origin_name, destination_name, route_code, label, created_at "
+            "FROM passenger_favourites ORDER BY created_at DESC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def remove_favourite(favourite_id: int, db_path: Path = DB_PATH) -> None:
+    with _connect(db_path) as conn:
+        conn.execute("DELETE FROM passenger_favourites WHERE id = ?", (favourite_id,))
+
+
+def submit_passenger_feedback(
+    feedback_type: str,
+    message: str,
+    route_code: str = "",
+    stop_name: str = "",
+    db_path: Path = DB_PATH,
+) -> Tuple[bool, str]:
+    clean = message.strip()
+    if len(clean) < 3:
+        return False, "Please enter a little more detail."
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO passenger_feedback
+                (feedback_type, route_code, stop_name, message, status, created_at)
+            VALUES (?, ?, ?, ?, 'Open', ?)
+            """,
+            (feedback_type, route_code, stop_name, clean, _now_iso()),
+        )
+    return True, "Feedback submitted for data review."
 
 
 def export_sqlite_backup(db_path: Path = DB_PATH, dest_dir: Path = BACKUPS_DIR) -> Tuple[bool, str, Optional[Path]]:

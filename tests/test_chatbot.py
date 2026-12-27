@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from src import chatbot
+from src import config
 from src.database import get_alerts, get_database_stats, init_db, load_routes_flat_df
 from src.route_finder import find_routes
 
@@ -49,7 +50,7 @@ def test_missing_api_key_shows_friendly_offline_reply(monkeypatch, tmp_path: Pat
 
 
 def test_verify_gemini_connection_and_error_sanitization(monkeypatch) -> None:
-    fake_secret = "AIzaTestFakeSecretKey1234567890"
+    fake_secret = "unit-test-fake-secret-value"
     monkeypatch.setenv("GEMINI_API_KEY", fake_secret)
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
@@ -92,8 +93,29 @@ def test_env_example_and_gitignore_safety() -> None:
     assert ".env" in gitignore.splitlines()
 
 
+def test_gemini_settings_fall_back_to_streamlit_secrets(monkeypatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("GEMINI_MODEL", "")
+    monkeypatch.setattr(
+        config,
+        "_get_streamlit_secret",
+        lambda name: {"GEMINI_API_KEY": "cloud-test-key", "GEMINI_MODEL": "cloud-test-model"}.get(name, ""),
+    )
+
+    assert config.get_gemini_api_key() == "cloud-test-key"
+    assert config.get_gemini_model() == "cloud-test-model"
+
+    monkeypatch.setenv("GEMINI_API_KEY", "your_gemini_api_key_here")
+    assert config.get_gemini_api_key() == "cloud-test-key"
+
+    monkeypatch.setenv("GEMINI_API_KEY", "local-test-key")
+    monkeypatch.setenv("GEMINI_MODEL", "local-test-model")
+    assert config.get_gemini_api_key() == "local-test-key"
+    assert config.get_gemini_model() == "local-test-model"
+
+
 def test_gemini_sdk_called_with_grounding_and_roman_urdu_rule(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", "sk-test-fake-value-for-unit-test")
+    monkeypatch.setenv("GEMINI_API_KEY", "unit-test-placeholder-value")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
     mock_response = SimpleNamespace(text="DEMO-B01 bus Saddar se NIPA Chowrangi jati hai (DEMO DATA).")

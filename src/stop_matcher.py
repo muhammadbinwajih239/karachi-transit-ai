@@ -262,9 +262,9 @@ def build_default_aliases_for_stop(canonical_name: str) -> List[Tuple[str, str, 
     # Specific well-known Karachi short spellings (non-ambiguous only!)
     known_specific = {
         "nipa chowrangi": [("NIPA", "abbr", 0), ("Nipa Chowrangi", "en", 0), ("نیپا", "ur", 0)],
-        "gulshan-e-iqbal": [("Gulshan Iqbal", "en", 0), ("Gulshan e Iqbal", "roman_ur", 0), ("گلشن اقبال", "ur", 0)],
-        "gulshan-e-hadeed": [("Gulshan Hadeed", "en", 0), ("Gulshan e Hadeed", "roman_ur", 0), ("گلشن حدید", "ur", 0)],
-        "gulshan-e-bihar": [("Gulshan Bihar", "en", 0), ("Gulshan e Bihar", "roman_ur", 0), ("گلشن بہار", "ur", 0)],
+        "gulshan-e-iqbal": [("Gulshan Iqbal", "en", 0), ("Gulshan Iqbal Block 13", "en", 0), ("Gulshan e Iqbal", "roman_ur", 0), ("گلشن اقبال", "ur", 0)],
+        "gulshan-e-hadeed": [("Gulshan Hadeed", "en", 0), ("Gulshan-e-Hadeed", "en", 0), ("Gulshan e Hadeed", "roman_ur", 0), ("گلشن حدید", "ur", 0)],
+        "gulshan-e-bihar": [("Gulshan Bihar", "en", 0), ("Gulshan-e-Bihar", "en", 0), ("Gulshan e Bihar", "roman_ur", 0), ("گلشن بہار", "ur", 0)],
         "gulshan-e-bihar orangi town": [("Gulshan-e-Bihar", "en", 0), ("Gulshan Bihar", "en", 0)],
         "merewether tower": [("Merewether", "en", 0), ("میری ویدر ٹاور", "ur", 0)],
         "tower": [("ٹاور", "ur", 0)],
@@ -282,6 +282,9 @@ def build_default_aliases_for_stop(canonical_name: str) -> List[Tuple[str, str, 
         "karsaz": [("کارساز", "ur", 0)],
         "drigh road": [("ڈریگ روڈ", "ur", 0)],
         "pehlwan goth": [("Pehalwan Goth", "roman_ur", 0), ("پہلوان گوٹھ", "ur", 0)],
+        "jauhar chowrangi": [("Johar Chowrangi", "roman_ur", 0), ("Johar Mor", "roman_ur", 0), ("جوہر چورنگی", "ur", 0)],
+        "jauhar mor": [("Johar Mor", "roman_ur", 0), ("Johar Chowrangi", "roman_ur", 0), ("جوہر موڑ", "ur", 0)],
+        "north nazimabad": [("North Nazimabad Chowrangi", "en", 0), ("نورث ناظم آباد", "ur", 0)],
     }
     if lower in known_specific:
         aliases.extend(known_specific[lower])
@@ -334,6 +337,31 @@ def resolve_stop_query(
         if c_norm == q_norm:
             exact_name_hits.append(StopCandidate(sid, cname, area, 1.0, "exact"))
 
+    # Umbrella/locality terms are ambiguous even if a dataset happens to contain
+    # one exact canonical stop with that short name.
+    if q_norm in EXPLICIT_AMBIGUOUS_TERMS:
+        umbrella_hits: List[StopCandidate] = []
+        pattern = re.compile(r"\b" + re.escape(q_norm) + r"\b")
+        for row in stops_catalog:
+            cname = str(row["canonical_name"])
+            c_norm = normalize_text(cname)
+            if pattern.search(c_norm):
+                sid = int(row["id"]) if row.get("id") is not None else -1
+                umbrella_hits.append(StopCandidate(sid, cname, str(row.get("area_name") or ""), 0.9, "partial"))
+        umbrella_hits.sort(
+            key=lambda c: (
+                0 if any(k in c.stop_name.lower() for k in ("iqbal", "chowrangi", "hadeed", "bihar", "halt", "crossing", "mor")) else 1,
+                len(c.stop_name),
+                c.stop_name,
+            )
+        )
+        return StopResolution(
+            query=query,
+            status="ambiguous",
+            candidates=umbrella_hits[:max_suggestions],
+            message=EXPLICIT_AMBIGUOUS_TERMS[q_norm] + " Please clarify which stop you mean.",
+        )
+
     # 1. Exact canonical match (always wins if unique)
     if len(exact_name_hits) == 1:
         return StopResolution(
@@ -375,6 +403,12 @@ def resolve_stop_query(
                 candidates=umbrella_hits[:max_suggestions],
                 message=EXPLICIT_AMBIGUOUS_TERMS[q_norm] + " Please clarify which stop you mean.",
             )
+        return StopResolution(
+            query=query,
+            status="ambiguous",
+            candidates=[],
+            message=EXPLICIT_AMBIGUOUS_TERMS[q_norm] + " Please clarify which stop you mean.",
+        )
 
     # 3. Exact alias lookup from SQLite stop_aliases table
     if aliases_map and q_norm in aliases_map:
@@ -415,7 +449,7 @@ def resolve_stop_query(
     if len(contained) == 1 and len(q_norm.split()) >= 2:
         # Safe only for multi-word unambiguous queries like "gulshan iqbal block" -> check overlap
         return StopResolution(query=query, status="resolved", matched_stop=contained[0], candidates=contained)
-    if len(contained) == 1 and len(q_norm) >= 5:
+    if len(contained) == 1 and len(q_norm) >= 4:
         return StopResolution(
             query=query,
             status="resolved",

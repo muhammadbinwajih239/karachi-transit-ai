@@ -1,4 +1,4 @@
-"""Google Gemini AI travel assistant using the official google-genai SDK."""
+"""Google Gemini AI travel assistant using the official google-genai SDK with strict database grounding."""
 
 from __future__ import annotations
 
@@ -7,13 +7,14 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from src.config import get_gemini_api_key, get_gemini_model
 from src.route_finder import JourneyOption
+from src.stop_matcher import StopResolution
 
 try:
     from google import genai
     from google.genai import types
 
     GENAI_SDK_AVAILABLE = True
-except ImportError:  # pragma: no cover - handled gracefully at runtime
+except ImportError:  # pragma: no cover
     genai = None  # type: ignore[assignment]
     types = None  # type: ignore[assignment]
     GENAI_SDK_AVAILABLE = False
@@ -22,10 +23,6 @@ _KEY_PATTERN = re.compile(r"AIza[0-9A-Za-z\-_]{10,}")
 
 
 def sanitize_gemini_error(exc: Exception, api_key: str, model_name: str) -> Tuple[str, str]:
-    """Convert any SDK exception into a safe (status_code, friendly_message) pair.
-
-    Never returns raw secrets or API key substrings.
-    """
     err_msg = str(exc)
     if api_key:
         err_msg = err_msg.replace(api_key, "[REDACTED]")
@@ -58,18 +55,7 @@ def sanitize_gemini_error(exc: Exception, api_key: str, model_name: str) -> Tupl
     )
 
 
-def get_gemini_status(verify_live: bool = False) -> Tuple[bool, str, str]:
-    """Return (is_ready, friendly_message, model_name) without exposing any API key.
-
-    When verify_live=True, performs a tiny real generate_content ping and only
-    returns True if Gemini actually responds with non-empty text.
-    """
-    is_online, _, msg, model_name = verify_gemini_connection() if verify_live else _check_local_config()
-    return is_online, msg, model_name
-
-
 def _check_local_config() -> Tuple[bool, str, str, str]:
-    """Fast local check for SDK availability and non-empty API key."""
     model_name = get_gemini_model()
     if not GENAI_SDK_AVAILABLE:
         return (
@@ -94,11 +80,12 @@ def _check_local_config() -> Tuple[bool, str, str, str]:
     )
 
 
-def verify_gemini_connection() -> Tuple[bool, str, str, str]:
-    """Perform a real minimal Gemini API request to verify online status.
+def get_gemini_status(verify_live: bool = False) -> Tuple[bool, str, str]:
+    is_online, _, msg, model_name = verify_gemini_connection() if verify_live else _check_local_config()
+    return is_online, msg, model_name
 
-    Returns (is_online, status_code, sanitized_message, model_name).
-    """
+
+def verify_gemini_connection() -> Tuple[bool, str, str, str]:
     ok, code, msg, model_name = _check_local_config()
     if not ok:
         return False, code, msg, model_name
@@ -119,12 +106,7 @@ def verify_gemini_connection() -> Tuple[bool, str, str, str]:
                 f"Gemini model `{model_name}` responded with empty output. Retry or verify model compatibility.",
                 model_name,
             )
-        return (
-            True,
-            "online",
-            f"Gemini AI verified online (model: `{model_name}`).",
-            model_name,
-        )
+        return True, "online", f"Gemini AI verified online (model: `{model_name}`).", model_name
     except Exception as exc:
         err_code, friendly = sanitize_gemini_error(exc, api_key=api_key, model_name=model_name)
         return False, err_code, friendly, model_name
@@ -137,40 +119,64 @@ def build_grounding_context(
     journeys: Sequence[JourneyOption],
     active_alerts: Sequence[Dict[str, object]],
     vehicle_counts: Dict[str, int],
+    origin_resolution: Optional[StopResolution] = None,
+    dest_resolution: Optional[StopResolution] = None,
 ) -> str:
-    """Serialize real route finder results and alerts as strict grounding context."""
+    """Serialize real route finder results, ambiguity/missing-stop signals, and provenance."""
     lines: List[str] = [
         "=== CURRENT DATABASE SUMMARY ===",
-        "Route counts by vehicle type: "
-        + ", ".join(f"{k}: {v}" for k, v in vehicle_counts.items()),
-        "Known stops in database: " + (", ".join(known_stops) if known_stops else "None"),
+        "Route counts by vehicle type: " + ", ".join(f"{k}: {v}" for k, v in vehicle_counts.items() if v > 0),
+        f"Total stops indexed in database: {len(known_stops)}",
+        "Sample major stops (NOT exhaustive): " + (", ".join(list(known_stops)[:25]) if known_stops else "None"),
         "",
-        "=== ROUTE FINDER QUERY RESULT ===",
+        "=== STOP RESOLUTION & ROUTE FINDER RESULT ===",
     ]
 
+    def _describe_res(label: str, res: Optional[StopResolution]) -> None:
+        if res is None:
+            return
+        if res.status == "resolved" and res.matched_stop:
+            lines.append(f"{label} resolved: {res.matched_stop.stop_name} (exact/alias match)")
+        elif res.status == "ambiguous":
+            cands = ", ".join(c.stop_name for c in res.candidates)
+            lines.append(
+                f"{label} AMBIGUOUS ('{res.query}'): {res.message} Candidates in DB: {cands}. "
+                "INSTRUCTION: DO NOT pick one silently — ask the user to clarify which exact stop!"
+            )
+        else:
+            cands = ", ".join(c.stop_name for c in res.candidates)
+            lines.append(
+                f"{label} NOT FOUND ('{res.query}'): {res.message}"
+                + (f" Possible similar names: {cands}." if cands else "")
+                + " INSTRUCTION: NEVER invent or substitute a fictional destination!"
+            )
+
+    if origin_resolution or dest_resolution:
+        _describe_res("Origin", origin_resolution)
+        _describe_res("Destination", dest_resolution)
+
     if matched_origin and matched_dest:
-        lines.append(f"Matched Origin: {matched_origin}")
-        lines.append(f"Matched Destination: {matched_dest}")
+        lines.append(f"Route search executed: {matched_origin} -> {matched_dest}")
         if journeys:
             for i, j in enumerate(journeys, start=1):
                 lines.append(
                     f"Option {i}: {j.transfer_count} transfer(s) | {j.total_hops} stop hops | "
-                    f"Label: {j.verification_label} | Fare: {j.fare_display}"
+                    f"Status: {j.verification_label} | Fare: {j.fare_display} | Travel time: Not available"
                 )
                 for idx, leg in enumerate(j.legs, start=1):
                     stop_names = " -> ".join(s.stop_name for s in leg.stops)
                     lines.append(
                         f"  Leg {idx}: {leg.vehicle_type} {leg.route_code} ({leg.route_name}) "
-                        f"[{leg.verification_status}] | Stops: {stop_names}"
+                        f"[{leg.data_category} | OpStatus: {leg.operating_status} | Source: {leg.source_name}] "
+                        f"| Stops: {stop_names}"
                     )
-                if j.transfer_stop:
-                    lines.append(f"  Transfer at: {j.transfer_stop}")
+                    if idx - 1 < len(j.walking_transfers) and j.walking_transfers[idx - 1] is not None:
+                        wt = j.walking_transfers[idx - 1]
+                        lines.append(f"  Walking transfer: {wt.note}")
+                if j.transfer_stops:
+                    lines.append(f"  Transfer stop(s): {', '.join(j.transfer_stops)}")
         else:
-            lines.append("Result: No direct or 1-transfer route found in the database between these stops.")
-    elif matched_origin:
-        lines.append(f"Only one stop matched in the message: {matched_origin}. Ask the user for their destination or origin.")
-    else:
-        lines.append("No specific origin-destination pair was matched from the database.")
+            lines.append("Result: No direct, 1-transfer, or 2-transfer route found in the current database.")
 
     lines.append("")
     lines.append("=== ACTIVE ROAD & TRAFFIC ALERTS (NOT A LIVE FEED) ===")
@@ -189,7 +195,6 @@ def build_grounding_context(
 
 
 def build_system_instruction(language_pref: str = "Auto") -> str:
-    """Create strict anti-hallucination instructions supporting English and Roman Urdu."""
     if language_pref == "Roman Urdu":
         lang_rule = "Always respond in simple, friendly Roman Urdu (Urdu written in English letters)."
     elif language_pref == "English":
@@ -197,21 +202,33 @@ def build_system_instruction(language_pref: str = "Auto") -> str:
     else:
         lang_rule = (
             "Match the user's language: reply in Roman Urdu if they write Roman Urdu "
-            "(e.g., 'kaise', 'se', 'jaun', 'bus', 'kahan', 'kitna'), otherwise reply in simple English."
+            "(e.g., 'kaise', 'se', 'jaun', 'jana hai', 'bus', 'kahan', 'kitna'), otherwise reply in simple English."
         )
 
     return (
-        "You are Karachi Transit AI, a helpful and honest public transport navigation assistant for Karachi.\n"
+        "You are Karachi Transit AI, a helpful and strictly honest public transport navigation assistant for Karachi.\n"
         f"{lang_rule}\n\n"
         "STRICT TRUTH & SAFETY RULES:\n"
-        "1. ONLY use routes, stop names, transfer hubs, fares, and alerts listed in the provided DATABASE CONTEXT.\n"
-        "2. NEVER invent real Karachi bus numbers (e.g., do not invent W-11, D-7, People's Bus routes, etc. unless they appear in the context).\n"
-        "3. NEVER invent fares, travel times, road closures, protests, or live arrival times.\n"
-        "4. If a route or alert is marked 'DEMO DATA, NOT VERIFIED' or 'DEMO ALERT, NOT VERIFIED', explicitly tell the user it is demo/illustrative data and not verified.\n"
-        "5. If the context says reliable fare data is not available, clearly say the fare is not available — never guess a PKR amount.\n"
-        "6. If no route matches in the database, honestly say no direct or 1-transfer route was found in the current database and suggest importing verified CSV data in Transport Information → Admin Tools.\n"
-        "7. Keep answers concise, warm, beginner-friendly, and formatted as easy steps."
+        "1. ONLY use routes, stop names, transfer hubs, walking transfers, fares, and alerts listed in DATABASE CONTEXT.\n"
+        "2. NEVER invent bus numbers, stops, landmarks, fares, travel times, road closures, or live arrivals.\n"
+        "3. If Origin or Destination is marked AMBIGUOUS, list the exact candidate stops from the context and ask the user which one they meant. Do NOT guess between distinct areas (e.g., Gulshan-e-Iqbal vs Gulshan-e-Hadeed vs Gulshan-e-Bihar).\n"
+        "4. If Origin or Destination is marked NOT FOUND, clearly state that it is not currently in the database and ask the user to clarify the landmark or nearest major chowrangi.\n"
+        "5. Clearly distinguish data status: 'Source-published' (official SMTA directory), 'Unverified' (2024 Habib University Zenodo dataset — not guaranteed active today), 'Independently verified', or 'DEMO DATA, NOT VERIFIED'.\n"
+        "6. If a route is listed as Inactive by SMTA, explicitly warn the user.\n"
+        "7. If fare or travel time is 'Not available', say it is unavailable — never guess.\n"
+        "8. If no route exists, say so honestly and suggest Transport Information → Admin Tools to add verified data.\n"
+        "9. Keep replies concise, clear, and formatted as easy steps."
     )
+
+
+def _needs_clarification(
+    origin_res: Optional[StopResolution],
+    dest_res: Optional[StopResolution],
+) -> bool:
+    for r in (origin_res, dest_res):
+        if r is not None and r.status in ("ambiguous", "not_found"):
+            return True
+    return False
 
 
 def build_fallback_reply(
@@ -221,9 +238,29 @@ def build_fallback_reply(
     active_alerts: Sequence[Dict[str, object]],
     language_pref: str = "Auto",
     offline_reason: str = "",
+    origin_resolution: Optional[StopResolution] = None,
+    dest_resolution: Optional[StopResolution] = None,
 ) -> str:
-    """Generate a factual offline summary from the route finder when Gemini is unavailable."""
+    """Generate a factual offline summary including ambiguity and missing-destination clarification."""
     use_roman_urdu = language_pref == "Roman Urdu"
+
+    if _needs_clarification(origin_resolution, dest_resolution):
+        parts: List[str] = []
+        if use_roman_urdu:
+            parts.append("Baraye meharbani exact stop ki wazahat kar dein:")
+        else:
+            parts.append("Please clarify your exact stop(s) before I search routes:")
+        for label, res in [("Origin", origin_resolution), ("Destination", dest_resolution)]:
+            if res is None:
+                continue
+            if res.status == "resolved" and res.matched_stop:
+                parts.append(f"- **{label}:** {res.matched_stop.stop_name} (matched)")
+            elif res.status == "ambiguous":
+                opts = ", ".join(f"**{c.stop_name}**" for c in res.candidates)
+                parts.append(f"- **{label} ('{res.query}'):** {res.message} Options: {opts}")
+            else:
+                parts.append(f"- **{label} ('{res.query}'):** {res.message}")
+        return "\n".join(parts)
 
     if matched_origin and matched_dest:
         if journeys:
@@ -231,20 +268,20 @@ def build_fallback_reply(
             if use_roman_urdu:
                 lines = [
                     f"**Offline Route Summary ({matched_origin} se {matched_dest}):**",
-                    f"Ye jawab database se hai (`{top.verification_label}`).",
+                    f"Status: `{top.verification_label}` ({top.transfer_count} transfer).",
                 ]
                 for idx, leg in enumerate(top.legs, start=1):
                     lines.append(
                         f"- Leg {idx}: **{leg.vehicle_type} {leg.route_code}** ({leg.route_name}) — "
-                        f"{leg.boarding_stop} se {leg.dropoff_stop} tak ({leg.stops_traveled} stops)."
+                        f"{leg.boarding_stop} se {leg.dropoff_stop} tak ({leg.stops_traveled} stops, {leg.operating_status})."
                     )
-                if top.transfer_stop:
-                    lines.append(f"- Transfer: **{top.transfer_stop}** par badlein.")
+                if top.transfer_stops:
+                    lines.append(f"- Transfer: **{', '.join(top.transfer_stops)}** par badlein.")
                 lines.append(f"- Kiraya (Fare): {top.fare_display}")
             else:
                 lines = [
                     f"**Offline Route Summary ({matched_origin} to {matched_dest}):**",
-                    f"Data status: `{top.verification_label}`.",
+                    f"Data status: `{top.verification_label}` ({top.transfer_count} transfer(s)).",
                 ]
                 lines.extend(f"- {step}" for step in top.plain_steps)
                 lines.append(f"- Estimated fare: {top.fare_display}")
@@ -253,10 +290,10 @@ def build_fallback_reply(
         if use_roman_urdu:
             return (
                 f"**{matched_origin} se {matched_dest}** ke liye maujooda database mein "
-                "koi direct ya 1-transfer route nahi mila. Verify shuda CSV routes Transport Information → Admin Tools mein import karein."
+                "koi direct, 1-transfer, ya 2-transfer route nahi mila. Verify shuda CSV routes Transport Information → Admin Tools mein import karein."
             )
         return (
-            f"No direct or 1-transfer route was found between **{matched_origin}** and **{matched_dest}** "
+            f"No direct, 1-transfer, or 2-transfer route was found between **{matched_origin}** and **{matched_dest}** "
             "in the current database. You can add or import verified CSV routes in Transport Information → Admin Tools."
         )
 
@@ -269,7 +306,7 @@ def build_fallback_reply(
     if use_roman_urdu:
         return (
             f"Abhi Gemini AI offline hai ({reason_prefix}). "
-            "Aap do stops ka naam likh kar offline route search kar sakte hain, maslan: *'Saddar se NIPA kaise jaun?'* "
+            "Aap do stops ka naam likh kar offline search kar sakte hain, maslan: *'Saddar se NIPA kaise jaun?'* "
             f"{alert_note}"
         )
     return (
@@ -288,11 +325,9 @@ def generate_chat_reply(
     matched_dest: Optional[str],
     journeys: Sequence[JourneyOption],
     active_alerts: Sequence[Dict[str, object]],
+    origin_resolution: Optional[StopResolution] = None,
+    dest_resolution: Optional[StopResolution] = None,
 ) -> Tuple[str, bool]:
-    """Generate a response using Gemini SDK when configured, or factual offline fallback.
-
-    Returns (reply_text, used_gemini_api).
-    """
     ok, _, status_msg, model_name = _check_local_config()
     if not ok:
         fallback = build_fallback_reply(
@@ -302,13 +337,14 @@ def generate_chat_reply(
             active_alerts=active_alerts,
             language_pref=language_pref,
             offline_reason=status_msg,
+            origin_resolution=origin_resolution,
+            dest_resolution=dest_resolution,
         )
         return f"*{status_msg}*\n\n{fallback}", False
 
     api_key = get_gemini_api_key()
     try:
         client = genai.Client(api_key=api_key)
-
         recent_turns = []
         for msg in chat_history[-6:]:
             role_label = "User" if msg.get("role") == "user" else "Assistant"
@@ -331,10 +367,7 @@ def generate_chat_reply(
         )
         text = (response.text or "").strip()
         if not text:
-            return (
-                "Gemini returned an empty response. Please try rephrasing your travel question.",
-                False,
-            )
+            return "Gemini returned an empty response. Please try rephrasing your travel question.", False
         return text, True
     except Exception as exc:
         _, friendly = sanitize_gemini_error(exc, api_key=api_key, model_name=model_name)
@@ -345,5 +378,7 @@ def generate_chat_reply(
             active_alerts=active_alerts,
             language_pref=language_pref,
             offline_reason=friendly,
+            origin_resolution=origin_resolution,
+            dest_resolution=dest_resolution,
         )
         return f"**Gemini Connection Notice:** {friendly}\n\n{fallback}", False

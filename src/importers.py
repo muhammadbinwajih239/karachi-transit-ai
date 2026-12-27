@@ -654,9 +654,22 @@ def import_smta_dataset(
 
 
 def run_all_open_imports(db_path: Path = DB_PATH) -> Dict[str, object]:
-    """Run Zenodo -> SMTA -> coordinate-derived walking transfers idempotently."""
+    """Import bundled CC BY data and available SMTA pages with explicit omissions."""
     z_report = import_zenodo_dataset(db_path=db_path)
-    s_report = import_smta_dataset(db_path=db_path)
+    smta_routes = SMTA_DIR / "routes"
+    if smta_routes.exists() and any(smta_routes.glob("route_*.html")):
+        s_report = import_smta_dataset(db_path=db_path)
+    else:
+        s_report = {
+            "source": "Sindh Mass Transit Authority (smta.gos.pk)",
+            "url": "https://www.smta.gos.pk/route-map",
+            "routes_imported": 0,
+            "status": "not imported",
+            "warning": (
+                "No locally supplied route pages were found. The public directory is linked for reference; "
+                "its pages were not bundled because a reusable license was not established."
+            ),
+        }
     walk_links = build_verified_walking_transfers(max_distance_meters=250.0, db_path=db_path)
     return {
         "zenodo": z_report,

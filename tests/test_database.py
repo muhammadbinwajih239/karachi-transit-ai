@@ -18,6 +18,14 @@ from src.database import (
     load_routes_flat_df,
     load_routes_summary_df,
     update_route_metadata,
+    get_data_quality_report,
+    get_walking_transfers,
+    build_verified_walking_transfers,
+    save_recent_search,
+    get_recent_searches,
+    add_favourite,
+    get_favourites,
+    submit_passenger_feedback,
 )
 
 
@@ -155,6 +163,50 @@ def test_csv_import_validation_and_update(tmp_path: Path) -> None:
     ok_del, _ = delete_route("V-01", db_path=db_file)
     assert ok_del
     assert load_routes_flat_df(db_path=db_file).empty
+
+
+def test_passenger_features_store_recent_favourites_and_feedback(tmp_path: Path) -> None:
+    db_file = tmp_path / "passenger.db"
+    init_db(db_path=db_file, seed_demo=True)
+
+    save_recent_search("Saddar", "NIPA Chowrangi", db_path=db_file)
+    recent = get_recent_searches(db_path=db_file)
+    assert recent[0]["origin_name"] == "Saddar"
+
+    ok, _ = add_favourite(
+        favourite_type="journey",
+        origin="Saddar",
+        destination="NIPA Chowrangi",
+        db_path=db_file,
+    )
+    assert ok
+    assert get_favourites(db_path=db_file)
+
+    ok, _ = submit_passenger_feedback(
+        feedback_type="Suggest missing stop",
+        stop_name="Test Stop",
+        message="Please verify this stop.",
+        db_path=db_file,
+    )
+    assert ok
+
+
+def test_coordinate_walking_links_are_not_marked_verified(tmp_path: Path) -> None:
+    db_file = tmp_path / "walking.db"
+    init_db(db_path=db_file, seed_demo=False)
+    df = pd.DataFrame(
+        [
+            {"route_code": "A", "route_name": "A", "vehicle_type": "Bus", "stop_order": 1, "stop_name": "Alpha", "latitude": 24.85, "longitude": 67.01, "is_demo": 0, "data_category": "Unverified", "verification_status": "Unverified"},
+            {"route_code": "A", "route_name": "A", "vehicle_type": "Bus", "stop_order": 2, "stop_name": "Beta", "latitude": 24.851, "longitude": 67.011, "is_demo": 0, "data_category": "Unverified", "verification_status": "Unverified"},
+            {"route_code": "B", "route_name": "B", "vehicle_type": "Bus", "stop_order": 1, "stop_name": "Gamma", "latitude": 24.852, "longitude": 67.012, "is_demo": 0, "data_category": "Unverified", "verification_status": "Unverified"},
+        ]
+    )
+    ok, _, _ = import_routes_dataframe(df, db_path=db_file)
+    assert ok
+    build_verified_walking_transfers(max_distance_meters=250.0, db_path=db_file)
+    links = get_walking_transfers(db_path=db_file)
+    assert links
+    assert all(link["verification_status"].startswith("Coordinate-derived") for link in links)
 
 
 def test_alerts_expiry_and_verified_source_check(tmp_path: Path) -> None:

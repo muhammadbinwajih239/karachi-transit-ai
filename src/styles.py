@@ -723,6 +723,47 @@ KARACHI_CSS = """
         color: var(--kt-subtle);
     }
 
+    /* Premium route and passenger experience polish */
+    .kt-route-card {
+        transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+    }
+    .kt-route-card:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 16px 38px rgba(10, 22, 40, 0.12);
+        border-color: #99F6E4;
+    }
+    .kt-leg-box {
+        position: relative;
+        transition: background 0.18s ease;
+    }
+    .kt-leg-box:hover {
+        background: #F8FAFC;
+    }
+    .kt-section-head {
+        animation: kt-fade-up 0.35s ease both;
+    }
+    .kt-sample-meta {
+        transition: transform 0.18s ease, box-shadow 0.18s ease;
+    }
+    .kt-sample-meta:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 12px 28px rgba(10, 22, 40, 0.10);
+    }
+    [data-testid="stChatMessage"] {
+        border: 1px solid #E2E8F0;
+        border-radius: 14px;
+        box-shadow: 0 4px 14px rgba(10, 22, 40, 0.05);
+    }
+    [data-testid="stDataFrame"] {
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        overflow: hidden;
+    }
+    @keyframes kt-fade-up {
+        from { opacity: 0; transform: translateY(7px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+
     /* Responsive adjustments */
     @media (max-width: 768px) {
         .kt-hero {
