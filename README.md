@@ -51,7 +51,7 @@ The platform lets a user choose an origin and destination, explore available dir
 | **Mapping** | Folium and OpenStreetMap |
 | **Database** | SQLite |
 
-**Live demo:** [karachi-transit-ai-p4a4casb5flatszw8hvmtb.streamlit.app](https://karachi-transit-ai-p4a4casb5flatszw8hvmtb.streamlit.app/) (deployment status should be checked independently; local Git pushes do not guarantee that Cloud has finished redeploying).
+**Live demo:** [https://karachi-transit-ai.streamlit.app/](https://karachi-transit-ai-p4a4casb5flatszw8hvmtb.streamlit.app/) (deployment status should be checked independently; local Git pushes do not guarantee that Cloud has finished redeploying).
 
 **Repository:** [github.com/muhammadbinwajih239/karachi-transit-ai](https://github.com/muhammadbinwajih239/karachi-transit-ai)
 
