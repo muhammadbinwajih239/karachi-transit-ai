@@ -1,5 +1,5 @@
 # Core web UI
-streamlit>=1.50.0
+streamlit>=1.69.0
 
 # Data handling
 pandas>=2.2.0
