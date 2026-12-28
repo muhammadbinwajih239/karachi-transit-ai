@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/muhammadbinwajih239/karachi-transit-ai/actions/workflows/ci.yml">
-    <img src="https://github.com/muhammadbinwajih239/karachi-transit-ai/actions/workflows/ci.yml/badge.svg?branch=chore/github-foundation" alt="CI status">
+    <img src="https://github.com/muhammadbinwajih239/karachi-transit-ai/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status">
   </a>
   <img src="https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white" alt="Python 3.11 and 3.12">
   <img src="https://img.shields.io/badge/UI-Streamlit-FF4B4B?logo=streamlit&logoColor=white" alt="Streamlit">
@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="#overview">Overview</a> ·
-  <a href="#features">Features</a> .
+  <a href="#features">Features</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#technology-stack">Tech stack</a> ·
   <a href="#run-locally">Run locally</a> ·
@@ -33,7 +33,7 @@
 
 The project focuses on a practical problem faced by commuters: finding a possible route between two places can be difficult when information is fragmented, route connections are unclear, or travel guidance is not easy to understand.
 
-The platform lets a user choose an origin and destination, explore available direct, one-transfer, or supported two-transfer journey options, view a map of the selected journey, and ask transport-related questions in **English or Roman Urdu**.
+The platform lets a user choose an origin and destination, explore available direct, one-transfer, or supported two-transfer journey options, compare journey preferences, view a map of the selected journey, browse route and stop directories, save useful journeys in the browser, and ask transport-related questions in **English or Roman Urdu**.
 
 > **Project status:** This is a working prototype, not a complete or live Karachi transport feed. It includes seven illustrative demo routes, 81 routes from a 2024 academic dataset marked unverified, and 20 SMTA source-published records in locally populated databases. None of the 101 imported route records are independently verified. Read [Data transparency & limitations](#data-transparency--limitations) before using the route information.
 
@@ -51,7 +51,9 @@ The platform lets a user choose an origin and destination, explore available dir
 | **Mapping** | Folium and OpenStreetMap |
 | **Database** | SQLite |
 
-**Live demo:** [https://karachi-transit-ai.streamlit.app/](https://karachi-transit-ai-p4a4casb5flatszw8hvmtb.streamlit.app/) (deployment status should be checked independently; local Git pushes do not guarantee that Cloud has finished redeploying).
+**Live demo:** [Open Karachi Transit AI](https://karachi-transit-ai.streamlit.app/)  
+
+**GitHub Actions:** [Latest CI workflow](https://github.com/muhammadbinwajih239/karachi-transit-ai/actions/workflows/ci.yml) · **Issues:** [Report a bug or request a feature](https://github.com/muhammadbinwajih239/karachi-transit-ai/issues)
 
 **Repository:** [github.com/muhammadbinwajih239/karachi-transit-ai](https://github.com/muhammadbinwajih239/karachi-transit-ai)
 
@@ -74,7 +76,7 @@ The goal is to make transport information easier to explore and understand, whil
 ### 1. Journey planning
 
 - Select a starting location and destination from the stops available in the local dataset.
-- Search for direct and supported connecting journeys (up to two transfers).
+- Search for direct, one-transfer, and supported two-transfer journeys.
 - Only use shared stop identifiers or independently verified walking transfers as connections. Coordinate-proximity candidates are not treated as pedestrian paths.
 - Demo routes are excluded from ordinary passenger journey searches.
 - Compare the journey options returned by the route-finding logic.
@@ -105,7 +107,7 @@ The goal is to make transport information easier to explore and understand, whil
 - Includes an offline fallback when the Gemini API is unavailable or no key is configured.
 - Sanitizes API errors to avoid exposing credential values in user-facing messages.
 
-### 4. Traffic alerts
+### 5. Traffic alerts
 
 - Browse alert records with severity and expiry information.
 - Distinguish demo alerts from verified alerts through explicit labels.
@@ -113,13 +115,13 @@ The goal is to make transport information easier to explore and understand, whil
 
 > The current alert records are examples for demonstrating the interface. They are not live traffic notifications.
 
-### 5. Transport information
+### 6. Transport information
 
 - Explore the vehicle categories represented by the application, including BRT, People's Bus, Pink Bus, EV Bus, Double Decker, Coach, Bus, Minibus, and Chinchi.
 - Browse route and stop information stored in the local database.
 - See demo and verification status rather than assuming every record is official.
 
-### 6. Admin and data management
+### 7. Admin and data management
 
 - Access separate administrative tools from the Transport Information area.
 - Import route information from CSV files with validation.
@@ -137,7 +139,7 @@ Administrative actions change the local application database. They do not publis
 
 1. **Load data:** The application initializes SQLite with demo CSV inputs and imports the bundled CC BY 4.0 Zenodo dataset once when no real routes are present.
 2. **Choose locations:** The user selects an origin and destination from the available stops.
-3. **Find a journey:** The route-finding module searches the stored route records for direct and supported one-transfer options.
+3. **Find a journey:** The route-finding module searches stored route records for direct, one-transfer, and supported two-transfer options.
 4. **Explore the map:** The mapping module displays the route network or the selected journey.
 5. **Ask the assistant:** When Gemini is configured, the chatbot receives application-provided route context to help explain the available information. Without Gemini, the app uses its offline fallback.
 
@@ -149,7 +151,7 @@ flowchart TD
     B --> C[Load routes, stops and alerts]
     C --> D[User selects origin and destination]
     D --> E[Route-finding module]
-    E --> F[Direct and one-transfer options]
+    E --> F[Direct, one-transfer, and supported two-transfer options]
     F --> G[Journey details and Folium map]
     C --> H[AI travel assistant]
     H --> I{Gemini API configured?}
@@ -187,10 +189,16 @@ flowchart TD
 | Page | What it does |
 |---|---|
 | **Home** | Introduces the platform and provides a starting point for route search. |
-| **Plan Journey** | Searches and displays direct or one-transfer journey options. |
-| **AI Assistant** | Provides English and Roman Urdu transport guidance. |
-| **Traffic Alerts** | Displays active and expired alert records with their status. |
-| **Transport Information** | Shows vehicle categories, route information, and access to admin tools. |
+| **Plan Your Journey** | Searches direct and supported connecting journeys, applies journey preferences, and explains route legs and transfers. |
+| **Bus Routes** | Searches and filters real, non-demo route records and opens individual route details with ordered stops and provenance. |
+| **Areas & Stops** | Browses searchable areas and stops, including routes associated with a location. |
+| **Fare Guide** | Displays only fares marked verified in the database; unavailable fares are not guessed. |
+| **Saved Buses** | Reopens browser-saved routes and journeys; saved data is not synchronized across devices. |
+| **Traffic Alerts** | Displays alert records with severity, expiry, and source/verification context. These are not live traffic alerts. |
+| **AI Assistant** | Provides English and Roman Urdu transport guidance using application route context when Gemini is configured. |
+| **About Us** | Explains the product, data sources, and limitations. |
+| **Contact** | Accepts passenger correction reports for admin review. |
+| **Transport Information** | Shows transport categories and the separate administrative data-management area. |
 
 ---
 
@@ -258,7 +266,7 @@ karachi-transit-ai/
 | `app.py` | Streamlit entry point, page navigation, and UI rendering |
 | `src/config.py` | Application paths, environment variables, and vehicle metadata |
 | `src/database.py` | SQLite setup, migrations, route/stop/alert operations, and CSV handling |
-| `src/route_finder.py` | Direct and one-transfer route search |
+| `src/route_finder.py` | Direct, one-transfer, and supported two-transfer route search |
 | `src/stop_matcher.py` | Stop-name normalization, aliases, and matching |
 | `src/map_view.py` | Folium network and journey maps |
 | `src/chatbot.py` | Gemini integration, route-grounded context, and offline fallback |
@@ -404,7 +412,7 @@ GitHub Actions runs the test suite on:
 - Python 3.11
 - Python 3.12
 
-The workflow is triggered by pushes to `main`, pull requests targeting `main`, and manual workflow dispatch.
+The workflow is triggered by pushes to `main`, pull requests targeting `main`, and manual workflow dispatch. The latest feature commit's CI run completed successfully on 28 December 2026: [view run #18](https://github.com/muhammadbinwajih239/karachi-transit-ai/actions/runs/52223201713).
 
 A passing CI workflow confirms that the automated test suite passed for that commit. It does **not** verify real-world route accuracy or data freshness.
 
