@@ -115,3 +115,15 @@ def test_ai_alerts_and_transport_admin_pages(monkeypatch) -> None:
     assert not at.exception
     assert at.session_state["show_admin_panel"] is True
     assert any("Download CSV Template" in b.label for b in at.button) or len(at.selectbox) >= 1
+
+    for page_name in (
+        "Bus Routes",
+        "Areas & Stops",
+        "Fare Guide",
+        "Saved Buses",
+        "About Us",
+        "Contact",
+    ):
+        next(b for b in at.button if b.label == page_name).click().run()
+        assert not at.exception
+        assert at.session_state["active_page"] == page_name

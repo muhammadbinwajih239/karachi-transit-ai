@@ -310,6 +310,19 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         if col_name not in route_cols:
             conn.execute(f"ALTER TABLE routes ADD COLUMN {col_name} {col_def}")
 
+    feedback_cols = set(_table_columns(conn, "passenger_feedback"))
+    feedback_additions = [
+        ("route_code", "TEXT DEFAULT ''"),
+        ("current_information", "TEXT DEFAULT ''"),
+        ("suggested_correction", "TEXT DEFAULT ''"),
+        ("evidence_url", "TEXT DEFAULT ''"),
+        ("admin_note", "TEXT DEFAULT ''"),
+        ("reviewed_at", "TEXT DEFAULT ''"),
+    ]
+    for col_name, col_def in feedback_additions:
+        if col_name not in feedback_cols:
+            conn.execute(f"ALTER TABLE passenger_feedback ADD COLUMN {col_name} {col_def}")
+
     # Recreate route_stops only if it lacks stop_id/variant_id OR still enforces NOT NULL on lat/lon
     rs_info = conn.execute("PRAGMA table_info(route_stops)").fetchall()
     if not rs_info:
@@ -1144,6 +1157,190 @@ def get_stop_aliases_df(db_path: Path = DB_PATH) -> pd.DataFrame:
         )
 
 
+def get_route_detail(route_code: str, db_path: Path = DB_PATH) -> Optional[Dict[str, object]]:
+    """Return one non-demo route and its ordered stops without exposing demo routes."""
+    clean_code = str(route_code or "").strip()
+    if not clean_code:
+        return None
+    with _connect(db_path) as conn:
+        route = conn.execute(
+            """
+            SELECT r.*, ds.name AS source_name_full, ds.url AS source_url_full,
+                   ds.license AS source_license, ds.publication_date AS source_publication_date_full
+            FROM routes r
+            LEFT JOIN data_sources ds ON ds.id = r.source_id
+            WHERE r.route_code = ? AND r.is_demo = 0
+            """,
+            (clean_code,),
+        ).fetchone()
+        if route is None:
+            return None
+        stops = conn.execute(
+            """
+            SELECT rs.stop_order, COALESCE(st.canonical_name, rs.stop_name) AS stop_name,
+                   COALESCE(NULLIF(st.area_name, ''), rs.area_name) AS area_name,
+                   COALESCE(st.latitude, rs.latitude) AS latitude,
+                   COALESCE(st.longitude, rs.longitude) AS longitude,
+                   COALESCE(st.coordinate_accuracy, 'unknown') AS coordinate_accuracy,
+                   st.verification_status
+            FROM route_stops rs
+            LEFT JOIN stops st ON st.id = rs.stop_id
+            WHERE rs.route_id = ?
+            ORDER BY rs.stop_order
+            """,
+            (int(route["id"]),),
+        ).fetchall()
+    detail = dict(route)
+    detail["stops"] = [dict(row) for row in stops]
+    return detail
+
+
+def get_public_routes_directory(
+    query: str = "",
+    vehicle_type: str = "",
+    db_path: Path = DB_PATH,
+) -> List[Dict[str, object]]:
+    """Search and filter only real passenger route records."""
+    summary = load_routes_summary_df(include_demo=False, db_path=db_path)
+    if summary.empty:
+        return []
+    if vehicle_type and vehicle_type != "All routes":
+        summary = summary[
+            summary["vehicle_type"].fillna("").astype(str).str.casefold()
+            == vehicle_type.casefold()
+        ]
+    clean_query = str(query or "").strip().casefold()
+    if clean_query:
+        flat = load_routes_flat_df(include_demo=False, db_path=db_path)
+        route_stop_hits = set()
+        if not flat.empty:
+            stop_mask = (
+                flat["stop_name"].fillna("").astype(str).str.casefold().str.contains(clean_query, regex=False)
+                | flat["area_name"].fillna("").astype(str).str.casefold().str.contains(clean_query, regex=False)
+            )
+            route_stop_hits = set(flat.loc[stop_mask, "route_code"].astype(str).tolist())
+        searchable = pd.concat(
+            [
+                summary["route_code"].fillna("").astype(str),
+                summary["route_name"].fillna("").astype(str),
+                summary["vehicle_type"].fillna("").astype(str),
+                summary["start_stop"].fillna("").astype(str),
+                summary["end_stop"].fillna("").astype(str),
+            ],
+            axis=1,
+        ).apply(lambda row: " | ".join(row.values).casefold(), axis=1)
+        summary = summary[
+            searchable.str.contains(clean_query, regex=False)
+            | summary["route_code"].isin(route_stop_hits)
+        ]
+    return summary.to_dict(orient="records")
+
+
+def get_public_areas_directory(query: str = "", db_path: Path = DB_PATH) -> List[Dict[str, object]]:
+    """Build a searchable area/stop directory from stops used by real routes."""
+    catalog = get_stops_catalog(db_path=db_path, include_demo=False)
+    aliases = get_stop_aliases_map(db_path=db_path)
+    clean_query = str(query or "").strip().casefold()
+    items: Dict[str, Dict[str, object]] = {}
+    with _connect(db_path) as conn:
+        for stop in catalog:
+            area = str(stop.get("area_name") or "").strip()
+            name = str(stop.get("canonical_name") or "").strip()
+            area_label = area or name
+            key = area_label.casefold()
+            if clean_query:
+                alias_text = ""
+                stop_aliases = conn.execute(
+                    "SELECT alias_text FROM stop_aliases WHERE stop_id = ?", (int(stop["id"]),)
+                ).fetchall()
+                alias_text = " ".join(str(row["alias_text"]) for row in stop_aliases)
+                haystack = f"{area_label} {name} {alias_text}".casefold()
+                if clean_query not in haystack:
+                    continue
+            entry = items.setdefault(
+                key,
+                {"area_name": area_label, "stops": [], "route_codes": set(), "vehicle_types": set(), "has_coordinates": False},
+            )
+            entry["stops"].append(name)
+            if stop.get("latitude") is not None and stop.get("longitude") is not None:
+                entry["has_coordinates"] = True
+            rows = conn.execute(
+                """
+                SELECT DISTINCT r.route_code, r.vehicle_type
+                FROM route_stops rs
+                INNER JOIN routes r ON r.id = rs.route_id
+                WHERE rs.stop_id = ? AND r.is_demo = 0
+                """,
+                (int(stop["id"]),),
+            ).fetchall()
+            for row in rows:
+                entry["route_codes"].add(str(row["route_code"]))
+                entry["vehicle_types"].add(str(row["vehicle_type"]))
+    result = []
+    for entry in items.values():
+        entry["stops"] = sorted(set(entry["stops"]), key=str.casefold)
+        entry["route_codes"] = sorted(entry["route_codes"])
+        entry["vehicle_types"] = sorted(entry["vehicle_types"])
+        result.append(entry)
+    return sorted(result, key=lambda row: str(row["area_name"]).casefold())
+
+
+def get_area_routes(area_name: str, db_path: Path = DB_PATH) -> List[Dict[str, object]]:
+    """Return real route summaries whose stops belong to an area name or canonical stop."""
+    clean = str(area_name or "").strip().casefold()
+    if not clean:
+        return []
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT r.route_code
+            FROM routes r
+            INNER JOIN route_stops rs ON rs.route_id = r.id
+            LEFT JOIN stops st ON st.id = rs.stop_id
+            WHERE r.is_demo = 0
+              AND (
+                  LOWER(COALESCE(st.area_name, '')) = ?
+                  OR LOWER(COALESCE(st.canonical_name, rs.stop_name)) = ?
+                  OR LOWER(COALESCE(rs.area_name, '')) = ?
+              )
+            """,
+            (clean, clean, clean),
+        ).fetchall()
+    codes = {str(row["route_code"]) for row in rows}
+    summary = load_routes_summary_df(include_demo=False, db_path=db_path)
+    if summary.empty:
+        return []
+    return summary[summary["route_code"].isin(codes)].to_dict(orient="records")
+
+
+def get_public_fare_summary(db_path: Path = DB_PATH) -> pd.DataFrame:
+    """Return category-level fares only for verified, non-demo routes."""
+    summary = load_routes_summary_df(include_demo=False, db_path=db_path)
+    if summary.empty:
+        return pd.DataFrame()
+    verified = summary[
+        (summary["fare_verified"].fillna(0).astype(int) == 1)
+        & summary["fare_pkr"].notna()
+    ].copy()
+    if verified.empty:
+        return pd.DataFrame(
+            columns=["vehicle_type", "verified_route_count", "minimum_fare_pkr", "maximum_fare_pkr"]
+        )
+    return (
+        verified.groupby("vehicle_type", dropna=False)["fare_pkr"]
+        .agg(["count", "min", "max"])
+        .reset_index()
+        .rename(
+            columns={
+                "vehicle_type": "vehicle_type",
+                "count": "verified_route_count",
+                "min": "minimum_fare_pkr",
+                "max": "maximum_fare_pkr",
+            }
+        )
+        .sort_values("vehicle_type")
+    )
+
 def add_stop_alias(
     stop_id: int,
     alias_text: str,
@@ -1501,6 +1698,9 @@ def submit_passenger_feedback(
     message: str,
     route_code: str = "",
     stop_name: str = "",
+    current_information: str = "",
+    suggested_correction: str = "",
+    evidence_url: str = "",
     db_path: Path = DB_PATH,
 ) -> Tuple[bool, str]:
     clean = message.strip()
@@ -1510,12 +1710,66 @@ def submit_passenger_feedback(
         conn.execute(
             """
             INSERT INTO passenger_feedback
-                (feedback_type, route_code, stop_name, message, status, created_at)
-            VALUES (?, ?, ?, ?, 'Open', ?)
+                (feedback_type, route_code, stop_name, message, status, created_at,
+                 current_information, suggested_correction, evidence_url)
+            VALUES (?, ?, ?, ?, 'Open', ?, ?, ?, ?)
             """,
-            (feedback_type, route_code, stop_name, clean, _now_iso()),
+            (
+                feedback_type,
+                route_code,
+                stop_name,
+                clean,
+                _now_iso(),
+                current_information.strip(),
+                suggested_correction.strip(),
+                evidence_url.strip(),
+            ),
         )
     return True, "Feedback submitted for data review."
+
+
+def get_passenger_feedback_queue(
+    include_resolved: bool = False,
+    db_path: Path = DB_PATH,
+) -> List[Dict[str, object]]:
+    """Read community corrections for the isolated moderation queue."""
+    with _connect(db_path) as conn:
+        if include_resolved:
+            rows = conn.execute(
+                "SELECT * FROM passenger_feedback ORDER BY created_at DESC"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM passenger_feedback WHERE status = 'Open' ORDER BY created_at DESC"
+            ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def moderate_passenger_feedback(
+    feedback_id: int,
+    status: str,
+    admin_note: str = "",
+    db_path: Path = DB_PATH,
+) -> Tuple[bool, str]:
+    """Approve or reject a community correction without changing verification status."""
+    clean_status = str(status or "").strip()
+    if clean_status not in {"Approved", "Rejected", "Open"}:
+        return False, "Invalid moderation status."
+    with _connect(db_path) as conn:
+        exists = conn.execute(
+            "SELECT id FROM passenger_feedback WHERE id = ?", (int(feedback_id),)
+        ).fetchone()
+        if not exists:
+            return False, "Correction report was not found."
+        conn.execute(
+            """
+            UPDATE passenger_feedback
+            SET status = ?, admin_note = ?, reviewed_at = ?
+            WHERE id = ?
+            """,
+            (clean_status, admin_note.strip(), _now_iso(), int(feedback_id)),
+        )
+    return True, f"Correction report marked {clean_status.lower()}."
 
 
 def export_sqlite_backup(db_path: Path = DB_PATH, dest_dir: Path = BACKUPS_DIR) -> Tuple[bool, str, Optional[Path]]:

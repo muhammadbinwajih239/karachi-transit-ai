@@ -776,6 +776,21 @@ KARACHI_CSS = """
             margin: 0 0 1.2rem 0 !important;
             padding: 1.05rem !important;
         }
+        .st-key-kt_navbar {
+            overflow-x: hidden;
+        }
+        .st-key-kt_navbar button {
+            min-height: 2.25rem;
+            font-size: 0.74rem;
+            padding-left: 0.35rem !important;
+            padding-right: 0.35rem !important;
+        }
+        [data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap;
+        }
+        .kt-footer {
+            align-items: flex-start;
+        }
     }
 </style>
 """

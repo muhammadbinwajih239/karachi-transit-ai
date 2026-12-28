@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import html
+import json
 from datetime import datetime, timedelta
 from typing import Dict, List
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 from streamlit_folium import st_folium
 
 from src.chatbot import (
@@ -55,6 +57,13 @@ from src.database import (
     remove_favourite,
     submit_passenger_feedback,
     get_walking_transfers,
+    get_route_detail,
+    get_public_routes_directory,
+    get_public_areas_directory,
+    get_area_routes,
+    get_public_fare_summary,
+    get_passenger_feedback_queue,
+    moderate_passenger_feedback,
 )
 from src.importers import run_all_open_imports
 from src.importers import import_zenodo_dataset
@@ -87,9 +96,15 @@ if all(path.is_file() for path in zenodo_files) and not has_real_routes():
 
 NAV_PAGES = [
     ("Home", "Home"),
-    ("Plan Journey", "Plan Journey"),
-    ("AI Assistant", "AI Assistant"),
+    ("Plan Journey", "Plan Your Journey"),
+    ("Bus Routes", "Bus Routes"),
+    ("Areas & Stops", "Areas & Stops"),
+    ("Fare Guide", "Fare Guide"),
+    ("Saved Buses", "Saved Buses"),
     ("Traffic Alerts", "Traffic Alerts"),
+    ("AI Assistant", "AI Assistant"),
+    ("About Us", "About Us"),
+    ("Contact", "Contact"),
     ("Transport Information", "Transport Information"),
 ]
 
@@ -134,6 +149,8 @@ def _init_session_state() -> None:
         "pending_chat_prompt": None,
         "chat_language": "Auto",
         "show_admin_panel": False,
+        "selected_route_code": "",
+        "selected_area_name": "",
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -142,6 +159,21 @@ def _init_session_state() -> None:
 
 _init_session_state()
 
+for _param_name in ("route", "area", "page", "origin", "destination"):
+    if _param_name in st.query_params:
+        _param_value = str(st.query_params.get(_param_name, "")).strip()
+        if _param_name == "route" and _param_value:
+            st.session_state["selected_route_code"] = _param_value
+            st.session_state["active_page"] = "Bus Routes"
+        elif _param_name == "area" and _param_value:
+            st.session_state["selected_area_name"] = _param_value
+            st.session_state["active_page"] = "Areas & Stops"
+        elif _param_name == "page" and _param_value in {page_id for page_id, _ in NAV_PAGES}:
+            st.session_state["active_page"] = _param_value
+        elif _param_name == "origin" and _param_value:
+            st.session_state["origin_input"] = _param_value
+        elif _param_name == "destination" and _param_value:
+            st.session_state["dest_input"] = _param_value
 @st.cache_data(ttl=120, show_spinner=False)
 def _cached_gemini_health(model_name: str, key_fingerprint: str):
     """Run a real minimal Gemini API request, cached briefly per model + key hash.
@@ -237,14 +269,11 @@ def _go_to_page(page_name: str, open_admin: bool = False) -> None:
 
 
 def _render_navbar() -> None:
-    """Render the clean horizontal navigation bar with brand lockup."""
+    """Render a responsive public navigation bar with all passenger-facing sections."""
     current = st.session_state["active_page"]
     with st.container(key="kt_navbar"):
-        brand_col, nav1, nav2, nav3, nav4, nav5 = st.columns(
-            [2.05, 0.78, 1.15, 1.12, 1.16, 1.62],
-            vertical_alignment="center",
-        )
-        with brand_col:
+        brand_row = st.columns([1.0])
+        with brand_row[0]:
             st.markdown(
                 """
                 <div class="kt-brand">
@@ -258,19 +287,22 @@ def _render_navbar() -> None:
                 unsafe_allow_html=True,
             )
 
-        for col, (page_id, label) in zip([nav1, nav2, nav3, nav4, nav5], NAV_PAGES):
-            with col:
-                is_active = current == page_id
-                if st.button(
-                    label,
-                    key=f"nav_btn_{page_id}",
-                    type="primary" if is_active else "secondary",
-                    width="stretch",
-                ):
-                    if not is_active:
-                        _clear_select_widget_keys()
-                        st.session_state["active_page"] = page_id
-                        st.rerun()
+        for row_start in range(0, len(NAV_PAGES), 5):
+            chunk = NAV_PAGES[row_start:row_start + 5]
+            nav_cols = st.columns(5)
+            for col, (page_id, label) in zip(nav_cols, chunk):
+                with col:
+                    is_active = current == page_id
+                    if st.button(
+                        label,
+                        key=f"nav_btn_{page_id}",
+                        type="primary" if is_active else "secondary",
+                        width="stretch",
+                    ):
+                        if not is_active:
+                            _clear_select_widget_keys()
+                            st.session_state["active_page"] = page_id
+                            st.rerun()
 
 
 def _render_page_header(title: str, subtitle: str) -> None:
@@ -292,8 +324,9 @@ def _render_footer() -> None:
     st.markdown(
         f"""
         <div class="kt-footer">
-            <span><strong>Karachi Transit AI</strong> · Built with Python, Streamlit, SQLite, Folium &amp; Google Gemini SDK</span>
-            <span>No live vehicle tracking or live traffic feed · Demo records are clearly labeled · Build {build_identifier}</span>
+        <span><strong>Karachi Transit AI</strong> · Built with Python, Streamlit, SQLite, Folium &amp; Google Gemini SDK</span>
+        <span>Home · Plan Journey · Bus Routes · Areas &amp; Stops · Fare Guide · Saved Buses · Alerts · AI · About · Contact</span>
+        <span>No live vehicle tracking or live traffic feed · Demo records are clearly labeled · Build {build_identifier}</span>
         </div>
         """,
         unsafe_allow_html=True,
@@ -379,6 +412,45 @@ def _render_home_page() -> None:
         unsafe_allow_html=True,
     )
 
+    # Public homepage search supports stops and route numbers using real database records.
+    with st.container(key="kt_public_search"):
+        homepage_query = st.text_input(
+            "Search area, landmark, bus number or route",
+            key="homepage_global_search",
+            placeholder="Try NIPA, Gulshan-e-Iqbal, ZEN-11-A",
+        )
+        if homepage_query.strip():
+            q = homepage_query.strip().casefold()
+            stop_matches = [
+                stop for stop in all_stops
+                if q in stop.casefold()
+            ][:8]
+            route_matches = get_public_routes_directory(query=q)
+            if stop_matches:
+                st.caption("Area / stop matches")
+                s_cols = st.columns(min(4, len(stop_matches)))
+                for col, stop in zip(s_cols, stop_matches[:4]):
+                    with col:
+                        if st.button(stop, key=f"home_search_stop_{stop}", width="stretch"):
+                            st.session_state["selected_area_name"] = stop
+                            st.session_state["active_page"] = "Areas & Stops"
+                            st.rerun()
+            if route_matches:
+                st.caption("Route matches")
+                r_cols = st.columns(min(3, len(route_matches)))
+                for col, route in zip(r_cols, route_matches[:3]):
+                    with col:
+                        if st.button(
+                            f"{route['route_code']} · {route['route_name']}",
+                            key=f"home_search_route_{route['route_code']}",
+                            width="stretch",
+                        ):
+                            st.session_state["selected_route_code"] = str(route["route_code"])
+                            st.session_state["active_page"] = "Bus Routes"
+                            st.rerun()
+            if not stop_matches and not route_matches:
+                st.info("No matching area or route was found. Try a landmark or exact stop name.")
+
     # Elevated Primary Search Card
     with st.container(key="kt_hero_search"):
         if not all_stops:
@@ -433,17 +505,32 @@ def _render_home_page() -> None:
         """,
         unsafe_allow_html=True,
     )
-    popular_stops = [
-        ("Saddar", "Merewether Tower"),
-        ("NIPA Chowrangi", "Saddar"),
-        ("Clifton", "Merewether Tower"),
-        ("Malir Halt", "Saddar"),
-        ("Tariq Road", "Nazimabad"),
-        ("University Road Hub", "Sohrab Goth"),
+    real_areas = get_public_areas_directory()
+    preferred_area_names = [
+        "Saddar",
+        "Tower",
+        "Numaish",
+        "NIPA",
+        "Gulshan-e-Iqbal",
+        "Sohrab Goth",
+        "Korangi",
+        "Malir",
+        "Gulistan-e-Johar",
+        "Nursery",
     ]
-    available_popular = [
-        (dest, fallback_orig) for dest, fallback_orig in popular_stops if dest in all_stops
-    ]
+    preferred_lookup = {str(area["area_name"]).casefold(): str(area["area_name"]) for area in real_areas}
+    popular_names = []
+    for preferred in preferred_area_names:
+        matched = preferred_lookup.get(preferred.casefold())
+        if matched:
+            popular_names.append(matched)
+    if len(popular_names) < 6:
+        popular_names.extend(
+            str(area["area_name"])
+            for area in real_areas
+            if str(area["area_name"]) not in popular_names
+        )
+    available_popular = [(name, all_stops[0]) for name in popular_names[:9] if name in all_stops or len(get_area_routes(name)) > 0]
     if available_popular:
         with st.container(key="kt_shortcuts"):
             for row_start in range(0, len(available_popular), 3):
@@ -452,14 +539,47 @@ def _render_home_page() -> None:
                 for col, (dest, fallback_orig) in zip(p_cols, chunk):
                     with col:
                         if st.button(f"📍 {dest}", key=f"pop_{dest}", width="stretch"):
-                            orig = st.session_state["origin_input"]
-                            if orig == dest:
-                                orig = (
-                                    fallback_orig
-                                    if fallback_orig in all_stops and fallback_orig != dest
-                                    else all_stops[0]
-                                )
-                            _open_journey_search(orig, dest)
+                            st.session_state["selected_area_name"] = dest
+                            st.session_state["active_page"] = "Areas & Stops"
+                            st.rerun()
+
+    supported_categories = [
+        (vt, db_stats["by_type"].get(vt, 0))
+        for vt in VEHICLE_TYPES
+        if db_stats["by_type"].get(vt, 0) > 0
+    ]
+    if supported_categories:
+        st.markdown(
+            """
+            <div class="kt-section-head">
+                <div>
+                    <div class="kt-section-title">Explore by Transport Category</div>
+                    <div class="kt-section-sub">Only categories represented by real stored routes are shown</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        cat_cols = st.columns(min(4, len(supported_categories)), gap="medium")
+        for idx, (vehicle_type, route_count) in enumerate(supported_categories):
+            with cat_cols[idx % len(cat_cols)]:
+                st.markdown(
+                    f"""
+                    <div class="kt-stat-card">
+                        <div class="kt-stat-label">{html.escape(VEHICLE_LABELS[vehicle_type])}</div>
+                        <strong>{route_count}</strong> route{'s' if route_count != 1 else ''}
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                if st.button(
+                    f"View {VEHICLE_LABELS[vehicle_type]}",
+                    key=f"home_category_{vehicle_type}",
+                    width="stretch",
+                ):
+                    st.session_state["bus_directory_category"] = vehicle_type
+                    st.session_state["active_page"] = "Bus Routes"
+                    st.rerun()
 
     # Source-attributed popular route searches
     sample_trips = [
@@ -733,11 +853,38 @@ def _render_journey_card(journey: JourneyOption, idx: int, is_selected: bool) ->
             )
             if ok:
                 st.toast(message)
+            journey_item = {
+                "origin": journey.origin,
+                "destination": journey.destination,
+                "label": f"{journey.origin} → {journey.destination}",
+                "savedAt": datetime.now().isoformat(),
+            }
+            components.html(
+                f"""
+                <script>
+                const key = "kt_saved_journeys";
+                let items = [];
+                try {{ items = JSON.parse(localStorage.getItem(key) || "[]"); }} catch (e) {{}}
+                const item = {json.dumps(journey_item)};
+                if (!items.some(x => x.origin === item.origin && x.destination === item.destination)) {{
+                  items.unshift(item);
+                  localStorage.setItem(key, JSON.stringify(items.slice(0,100)));
+                }}
+                </script>
+                """,
+                height=0,
+            )
         with st.expander("Stops & Easy Steps"):
             for step in journey.plain_steps:
                 st.write(step)
             for leg_i, leg in enumerate(journey.legs, start=1):
                 st.caption(f"Leg {leg_i} ({leg.route_code}): " + " → ".join(s.stop_name for s in leg.stops))
+                leg_fare = (
+                    f"Rs. {float(leg.fare_pkr):,.0f}"
+                    if leg.fare_verified and leg.fare_pkr is not None
+                    else "Fare not available"
+                )
+                st.caption(f"Leg fare: {leg_fare}")
 
 
 def _render_plan_journey_page() -> None:
@@ -753,8 +900,8 @@ def _render_plan_journey_page() -> None:
 
     # Clean Search & Filter Bar
     with st.container(border=True):
-        c_o, c_sw, c_d, c_v, c_go = st.columns(
-            [1.9, 0.42, 1.9, 2.0, 1.15],
+        c_o, c_sw, c_d, c_v, c_pref, c_go = st.columns(
+            [1.65, 0.42, 1.65, 1.55, 1.55, 1.05],
             vertical_alignment="bottom",
         )
         with c_o:
@@ -787,6 +934,13 @@ def _render_plan_journey_page() -> None:
                 default=st.session_state["vehicle_filter"],
                 key="plan_vehicle_filter",
             )
+        with c_pref:
+            preference = st.selectbox(
+                "Journey Preference",
+                ["Best journey", "Fewest stops", "Fewest bus changes", "Lowest estimated fare"],
+                key="plan_preference",
+            )
+            pink_only = st.checkbox("Pink Bus only", value=False, key="plan_pink_only")
         with c_go:
             if st.button("Search", key="plan_search_btn", type="primary", width="stretch"):
                 if origin == destination:
@@ -796,7 +950,34 @@ def _render_plan_journey_page() -> None:
                 else:
                     st.session_state["vehicle_filter"] = list(selected_types)
                     _run_route_search(origin, destination, list(selected_types))
+                    journeys = st.session_state["last_journeys"]
+                    if pink_only:
+                        journeys = [
+                            journey for journey in journeys
+                            if all(leg.vehicle_type == "Pink Bus" for leg in journey.legs)
+                        ]
+                    if preference == "Fewest stops":
+                        journeys.sort(key=lambda journey: journey.total_hops)
+                    elif preference == "Fewest bus changes":
+                        journeys.sort(key=lambda journey: (journey.transfer_count, journey.total_hops))
+                    elif preference == "Lowest estimated fare":
+                        journeys.sort(
+                            key=lambda journey: (
+                                0 if journey.total_verified_fare_pkr is not None else 1,
+                                journey.total_verified_fare_pkr
+                                if journey.total_verified_fare_pkr is not None
+                                else float("inf"),
+                                journey.transfer_count,
+                            )
+                        )
+                    st.session_state["last_journeys"] = journeys
                     st.rerun()
+            if st.button("Clear", key="plan_clear_btn", width="stretch"):
+                st.session_state["has_searched"] = False
+                st.session_state["last_journeys"] = []
+                st.session_state["last_origin"] = ""
+                st.session_state["last_dest"] = ""
+                st.rerun()
 
     left_col, right_col = st.columns([1.03, 1.17], gap="large")
     journeys: List[JourneyOption] = st.session_state["last_journeys"]
@@ -1338,6 +1519,52 @@ def _render_admin_database_section() -> None:
                             st.error(msg)
 
     stop_catalog = get_stops_catalog()
+    with st.expander("Correction reports moderation queue"):
+        queue = get_passenger_feedback_queue(include_resolved=False)
+        if not queue:
+            st.caption("No open passenger correction reports.")
+        for report in queue:
+            with st.container(border=True):
+                st.markdown(
+                    f"**{html.escape(str(report['feedback_type']))}** — "
+                    f"{html.escape(str(report['route_code'] or 'No route specified'))}"
+                )
+                st.caption(
+                    f"Stop: {report['stop_name'] or 'Not specified'} · "
+                    f"Submitted: {report['created_at']}"
+                )
+                if report.get("current_information"):
+                    st.write("Current: " + str(report["current_information"]))
+                if report.get("suggested_correction"):
+                    st.write("Suggested: " + str(report["suggested_correction"]))
+                if report.get("evidence_url"):
+                    st.write("Evidence: " + str(report["evidence_url"]))
+                admin_note = st.text_input(
+                    "Admin note",
+                    key=f"correction_note_{report['id']}",
+                )
+                a, r = st.columns(2)
+                with a:
+                    if st.button("Approve", key=f"approve_corr_{report['id']}", width="stretch"):
+                        ok, message = moderate_passenger_feedback(
+                            int(report["id"]),
+                            "Approved",
+                            admin_note,
+                        )
+                        if ok:
+                            st.success(message)
+                            st.rerun()
+                with r:
+                    if st.button("Reject", key=f"reject_corr_{report['id']}", width="stretch"):
+                        ok, message = moderate_passenger_feedback(
+                            int(report["id"]),
+                            "Rejected",
+                            admin_note,
+                        )
+                        if ok:
+                            st.success(message)
+                            st.rerun()
+
     with st.expander("Add or edit stops and aliases"):
         stop_options = ["Add new stop"] + [f"{row['id']} — {row['canonical_name']}" for row in stop_catalog]
         selected_stop = st.selectbox("Stop", options=stop_options, key="admin_stop_select")
@@ -1606,6 +1833,464 @@ def _render_transport_info_page() -> None:
         _render_admin_database_section()
 
 
+def _render_bus_routes_page() -> None:
+    """Passenger route directory and individual route detail view."""
+    if st.session_state.get("selected_route_code"):
+        route_code = str(st.session_state["selected_route_code"])
+        detail = get_route_detail(route_code)
+        if detail:
+            if st.button("← Back to Bus Routes", key="route_detail_back"):
+                st.session_state["selected_route_code"] = ""
+                st.query_params.pop("route", None)
+                st.rerun()
+            _render_page_header(
+                f"{detail['route_code']} · {detail['route_name']}",
+                f"{detail['vehicle_type']} route details based on stored database records.",
+            )
+            c1, c2, c3 = st.columns(3)
+            stops = detail["stops"]
+            with c1:
+                st.metric("Recorded Stops", len(stops))
+            with c2:
+                st.metric("Fare", "Verified" if detail["fare_verified"] else "Not available")
+            with c3:
+                st.metric("Verification", str(detail["data_category"]))
+
+            terminal_start = stops[0]["stop_name"] if stops else "Not available"
+            terminal_end = stops[-1]["stop_name"] if stops else "Not available"
+            m1, m2 = st.columns(2)
+            with m1:
+                st.markdown(f"**Start:** {html.escape(terminal_start)}")
+            with m2:
+                st.markdown(f"**End:** {html.escape(terminal_end)}")
+
+            st.markdown("### Ordered stop sequence")
+            for stop in stops:
+                coord_note = "Coordinates available" if stop["latitude"] is not None and stop["longitude"] is not None else "Coordinates missing"
+                st.markdown(
+                    f"{int(stop['stop_order'])}. **{html.escape(str(stop['stop_name']))}** "
+                    f"— {html.escape(str(stop['area_name'] or 'Area not specified'))} "
+                    f"<span style='color:#64748B;'>({coord_note})</span>",
+                    unsafe_allow_html=True,
+                )
+
+            source_name = str(detail.get("source_name_full") or detail.get("source_name") or "Source not recorded")
+            source_url = str(detail.get("source_url_full") or detail.get("source_url") or "")
+            st.markdown("### Data provenance")
+            st.caption(f"Source: {source_name}")
+            if source_url:
+                st.caption(f"Source URL: {source_url}")
+            st.caption(
+                f"License: {detail.get('source_license') or 'Not recorded'} · "
+                f"Freshness: {detail.get('last_verified_date') or 'Not independently reviewed'}"
+            )
+
+            map_df = pd.DataFrame(
+                [
+                    {
+                        "stop_name": stop["stop_name"],
+                        "area_name": stop["area_name"],
+                        "latitude": stop["latitude"],
+                        "longitude": stop["longitude"],
+                        "stop_order": stop["stop_order"],
+                    }
+                    for stop in stops
+                ]
+            )
+            if not map_df.empty:
+                fmap = build_network_map(
+                    pd.DataFrame(
+                        {
+                            "route_code": [route_code] * len(map_df),
+                            "route_name": [detail["route_name"]] * len(map_df),
+                            "vehicle_type": [detail["vehicle_type"]] * len(map_df),
+                            "verification_status": [detail["data_category"]] * len(map_df),
+                            "stop_name": map_df["stop_name"],
+                            "area_name": map_df["area_name"],
+                            "latitude": map_df["latitude"],
+                            "longitude": map_df["longitude"],
+                            "stop_order": map_df["stop_order"],
+                            "is_demo": [0] * len(map_df),
+                        }
+                    )
+                )
+                st_folium(fmap, height=430, width=None, returned_objects=[])
+
+            b1, b2 = st.columns(2)
+            with b1:
+                if st.button("★ Save Bus", key=f"save_bus_{route_code}", width="stretch"):
+                    add_favourite(
+                        favourite_type="route",
+                        route_code=route_code,
+                        label=f"{route_code} · {detail['route_name']}",
+                    )
+                    st.toast("Route saved.")
+            with b2:
+                if st.button("Report Correction", key=f"report_route_{route_code}", width="stretch"):
+                    st.session_state["active_page"] = "Contact"
+                    st.rerun()
+
+            safe_label = html.escape(f"{route_code} · {detail['route_name']}").replace("'", "\\'")
+            components.html(
+                f"""
+                <script>
+                (function() {{
+                  const key = "kt_saved_buses";
+                  const item = {{code: {json.dumps(route_code)}, label: {json.dumps(f"{route_code} · {detail['route_name']}")}, savedAt: new Date().toISOString()}};
+                  let items = [];
+                  try {{ items = JSON.parse(localStorage.getItem(key) || "[]"); }} catch (e) {{}}
+                  if (!items.some(x => x.code === item.code)) {{
+                    items.unshift(item);
+                    localStorage.setItem(key, JSON.stringify(items.slice(0,100)));
+                  }}
+                }})();
+                </script>
+                """,
+                height=0,
+            )
+            return
+
+    _render_page_header(
+        "Bus Routes",
+        "Search and explore only the real route records stored in Karachi Transit AI.",
+    )
+    query = st.text_input(
+        "Search by route number, name, starting point, ending point or stop",
+        key="bus_directory_search",
+    )
+    available_types = [
+        "All routes",
+        *[vt for vt in VEHICLE_TYPES if db_stats["by_type"].get(vt, 0) > 0],
+    ]
+    category_default = str(st.session_state.get("bus_directory_category", "All routes"))
+    category_index = available_types.index(category_default) if category_default in available_types else 0
+    category = st.selectbox(
+        "Transport category",
+        available_types,
+        index=category_index,
+        key="bus_directory_category",
+    )
+    routes = get_public_routes_directory(query=query, vehicle_type=category)
+    st.caption(f"{len(routes)} real route record{'s' if len(routes) != 1 else ''} match the current filters.")
+
+    if not routes:
+        st.markdown(
+            '<div class="kt-empty-card"><h4>No matching routes</h4>'
+            '<p>Try another route number, stop name or transport category.</p></div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    for route in routes:
+        with st.container(border=True):
+            c1, c2 = st.columns([3.4, 1.0])
+            with c1:
+                st.markdown(
+                    f"### {html.escape(str(route['route_code']))} · {html.escape(str(route['route_name']))}"
+                )
+                st.write(f"**Type:** {html.escape(str(route['vehicle_type']))}")
+                st.write(
+                    f"{html.escape(str(route['start_stop'] or 'Start not recorded'))} "
+                    f"→ {html.escape(str(route['end_stop'] or 'End not recorded'))}"
+                )
+                st.caption(
+                    f"{int(route['stop_count'])} recorded stops · "
+                    f"{route['fare_pkr'] if route['fare_verified'] else 'Fare not available'} · "
+                    f"{route['data_category']}"
+                )
+            with c2:
+                if st.button("Open Route", key=f"open_route_{route['route_code']}", width="stretch"):
+                    st.session_state["selected_route_code"] = str(route["route_code"])
+                    st.query_params["route"] = str(route["route_code"])
+                    st.rerun()
+
+
+def _render_areas_page() -> None:
+    """Searchable real area and stop directory."""
+    if st.session_state.get("selected_area_name"):
+        area_name = str(st.session_state["selected_area_name"])
+        if st.button("← Back to Areas & Stops", key="area_detail_back"):
+            st.session_state["selected_area_name"] = ""
+            st.query_params.pop("area", None)
+            st.rerun()
+        _render_page_header(area_name, "Routes and stops connected to this database location.")
+        routes = get_area_routes(area_name)
+        st.metric("Routes Serving Area", len(routes))
+        if not routes:
+            st.info("No real route record is linked to this area in the current database.")
+            return
+        for route in routes:
+            with st.container(border=True):
+                st.markdown(f"### {html.escape(str(route['route_code']))} · {html.escape(str(route['route_name']))}")
+                st.caption(
+                    f"{route['start_stop'] or 'Start not recorded'} → "
+                    f"{route['end_stop'] or 'End not recorded'} · "
+                    f"{route['vehicle_type']} · {int(route['stop_count'])} stops"
+                )
+                if st.button("Open Route", key=f"area_open_{area_name}_{route['route_code']}", width="stretch"):
+                    st.session_state["selected_route_code"] = str(route["route_code"])
+                    st.session_state["active_page"] = "Bus Routes"
+                    st.rerun()
+        return
+
+    _render_page_header(
+        "Areas & Stops",
+        "Search Karachi locations and aliases represented by real, non-demo route records.",
+    )
+    query = st.text_input(
+        "Search by area, landmark or stop",
+        key="areas_directory_search",
+        placeholder="NIPA, Gulshan-e-Iqbal, Tower",
+    )
+    areas = get_public_areas_directory(query=query)
+    st.caption(f"{len(areas)} location group{'s' if len(areas) != 1 else ''} indexed.")
+
+    if not areas:
+        st.info("No matching location was found in the real route database.")
+        return
+
+    letters = sorted({str(area["area_name"])[0].upper() for area in areas if area["area_name"]})
+    selected_letter = st.selectbox(
+        "Browse alphabetically",
+        ["All", *letters],
+        index=0,
+        key="areas_letter_filter",
+    )
+    if selected_letter and selected_letter != "All":
+        areas = [area for area in areas if str(area["area_name"]).upper().startswith(selected_letter)]
+
+    for area in areas:
+        with st.container(border=True):
+            c1, c2 = st.columns([3.3, 1.0])
+            with c1:
+                st.markdown(f"### {html.escape(str(area['area_name']))}")
+                st.caption(
+                    f"{len(area['stops'])} stop(s) · "
+                    f"{len(area['route_codes'])} route(s) · "
+                    f"{', '.join(area['vehicle_types']) or 'Type not recorded'}"
+                )
+                if area["stops"]:
+                    st.write("Related stops: " + ", ".join(html.escape(stop) for stop in area["stops"][:8]))
+            with c2:
+                if st.button("View Area", key=f"view_area_{area['area_name']}", width="stretch"):
+                    st.session_state["selected_area_name"] = str(area["area_name"])
+                    st.query_params["area"] = str(area["area_name"])
+                    st.rerun()
+
+
+def _render_fare_guide_page() -> None:
+    """Display only fares marked verified in the SQLite database."""
+    _render_page_header(
+        "Fare Guide",
+        "Verified fare information organized by transport category.",
+    )
+    fare_summary = get_public_fare_summary()
+    st.markdown(
+        '<div class="kt-notice kt-notice-slate">'
+        '<span><strong>Estimate Disclaimer:</strong> Fares shown only when the database marks a route fare as verified. '
+        'Missing fares are displayed as unavailable rather than guessed.</span></div>',
+        unsafe_allow_html=True,
+    )
+    if fare_summary.empty:
+        st.markdown(
+            '<div class="kt-empty-card"><h4>No verified fares recorded</h4>'
+            '<p>Currently, no real route in the database has a verified numeric fare. '
+            'Journey pages will state this honestly.</p></div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    for row in fare_summary.to_dict(orient="records"):
+        with st.container(border=True):
+            st.markdown(f"### {html.escape(str(row['vehicle_type']))}")
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                st.metric("Verified Routes", int(row["verified_route_count"]))
+            with c2:
+                st.metric("Minimum Fare", f"Rs. {float(row['minimum_fare_pkr']):,.0f}")
+            with c3:
+                st.metric("Maximum Fare", f"Rs. {float(row['maximum_fare_pkr']):,.0f}")
+
+    st.caption("Fare source, effective date and review status are available through the route detail page.")
+
+
+def _render_saved_page() -> None:
+    """Saved routes and journeys, combining SQLite records with browser-local storage."""
+    _render_page_header(
+        "Saved Buses",
+        "Reopen useful routes and journeys. Browser-local saves remain on this device.",
+    )
+    st.caption(
+        "Browser-local saving does not require an account. It is not synchronized across devices."
+    )
+    favourites = get_favourites()
+    if favourites:
+        for fav in favourites:
+            with st.container(border=True):
+                c1, c2 = st.columns([3.5, 1.0])
+                with c1:
+                    st.markdown(f"**{html.escape(str(fav['label'] or fav['route_code']))}**")
+                    st.caption(f"Saved type: {fav['favourite_type']}")
+                with c2:
+                    if st.button("Remove", key=f"remove_fav_{fav['id']}", width="stretch"):
+                        remove_favourite(int(fav["id"]))
+                        st.toast("Saved item removed.")
+                        st.rerun()
+                if fav["favourite_type"] == "route" and fav["route_code"]:
+                    if st.button("Open Saved Bus", key=f"open_saved_route_{fav['id']}", width="stretch"):
+                        st.session_state["selected_route_code"] = str(fav["route_code"])
+                        st.session_state["active_page"] = "Bus Routes"
+                        st.rerun()
+                elif fav["favourite_type"] == "journey":
+                    if st.button("Plan Again", key=f"plan_saved_{fav['id']}", width="stretch"):
+                        _open_journey_search(
+                            str(fav["origin_name"]),
+                            str(fav["destination_name"]),
+                        )
+    else:
+        st.info("No server-session favourites have been saved yet.")
+
+    st.markdown("### Browser-saved journeys")
+    components.html(
+        """
+        <div id="savedJourneys" style="font-family:Arial,sans-serif;color:#334155;"></div>
+        <script>
+        const saved = document.getElementById("savedJourneys");
+        let items = [];
+        try { items = JSON.parse(localStorage.getItem("kt_saved_journeys") || "[]"); } catch (e) {}
+        if (!items.length) {
+          saved.innerHTML = "<p>No browser-saved journeys yet.</p>";
+        } else {
+          saved.innerHTML = "<ul>" + items.map((item, index) =>
+            '<li style="margin:.55rem 0;"><a href="?page=Plan%20Journey&origin=' +
+            encodeURIComponent(item.origin) + '&destination=' + encodeURIComponent(item.destination) +
+            '" style="color:#0D9488;font-weight:700;text-decoration:none;">' +
+            item.label.replace(/[&<>\"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":\"&#39;\"}[c])) +
+            '</a> <button data-remove=\"' + index + '\" style=\"margin-left:.5rem;border:1px solid #CBD5E1;border-radius:6px;background:white;color:#475569;cursor:pointer;\">Remove</button></li>'
+          ).join("") + "</ul>";
+          saved.querySelectorAll("button[data-remove]").forEach(button => {
+            button.addEventListener("click", () => {
+              items.splice(Number(button.dataset.remove), 1);
+              localStorage.setItem("kt_saved_journeys", JSON.stringify(items));
+              location.reload();
+            });
+          });
+        }
+        </script>
+        """,
+        height=220,
+    )
+
+    st.markdown("### Browser-saved buses")
+    components.html(
+        """
+        <div id="saved" style="font-family:Arial,sans-serif;color:#334155;"></div>
+        <script>
+        const saved = document.getElementById("saved");
+        let items = [];
+        try { items = JSON.parse(localStorage.getItem("kt_saved_buses") || "[]"); } catch (e) {}
+        if (!items.length) {
+          saved.innerHTML = "<p>No browser-saved buses yet. Open a route and choose Save Bus.</p>";
+        } else {
+          saved.innerHTML = "<ul>" + items.map((item, index) =>
+            '<li style="margin:.55rem 0;"><a href="?route=' + encodeURIComponent(item.code) +
+            '" style="color:#0D9488;font-weight:700;text-decoration:none;">' +
+            item.label.replace(/[&<>\"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":\"&#39;\"}[c])) +
+            '</a> <button data-remove=\"' + index + '\" style=\"margin-left:.5rem;border:1px solid #CBD5E1;border-radius:6px;background:white;color:#475569;cursor:pointer;\">Remove</button></li>'
+          ).join("") + "</ul>";
+          saved.querySelectorAll("button[data-remove]").forEach(button => {
+            button.addEventListener("click", () => {
+              items.splice(Number(button.dataset.remove), 1);
+              localStorage.setItem("kt_saved_buses", JSON.stringify(items));
+              location.reload();
+            });
+          });
+        }
+        </script>
+        """,
+        height=260,
+    )
+
+
+def _render_about_page() -> None:
+    """Honest public product and data policy page."""
+    _render_page_header(
+        "About Karachi Transit AI",
+        "An original passenger mobility website for exploring Karachi transport information.",
+    )
+    st.markdown(
+        """
+        ### Our purpose
+        Karachi Transit AI helps passengers explore routes, stops, fares and useful journey options using
+        the records stored in this application. It does not claim to provide live vehicle tracking or live traffic.
+
+        ### Data honesty
+        - Imported records are distinguished from independently verified routes.
+        - Demo data is excluded from normal public journey searches.
+        - Unknown fares remain unavailable.
+        - Coordinate proximity links are not presented as pedestrian-verified walking routes.
+        - AI responses must explain database results and must not invent transport information.
+
+        ### Data sources
+        Source-attribution is shown on route details where available. Licensed datasets, authority-published
+        records and unverified imports remain clearly categorized.
+
+        ### Technology
+        Python, Streamlit, SQLite, Pandas and Folium provide the application and database-grounded journey experience.
+        """
+    )
+    if st.button("Open Data & Admin Tools", key="about_admin", width="stretch"):
+        st.session_state["active_page"] = "Transport Information"
+        st.session_state["show_admin_panel"] = True
+        st.rerun()
+
+
+def _render_contact_page() -> None:
+    """Correction submission and moderation-ready passenger feedback form."""
+    _render_page_header(
+        "Contact / Report a Correction",
+        "Submit outdated or incorrect route information for review. Community reports do not become verified data.",
+    )
+    with st.form("correction_report_form", clear_on_submit=True):
+        route_code = st.text_input("Route number or name", placeholder="Example: ZEN-11-A")
+        stop_name = st.text_input("Related stop or area", placeholder="Example: NIPA Chowrangi")
+        correction_type = st.selectbox(
+            "Correction type",
+            [
+                "Incorrect route",
+                "Incorrect stop sequence",
+                "Missing stop",
+                "Outdated route information",
+                "Incorrect fare",
+                "Incorrect area name",
+                "Other",
+            ],
+        )
+        current_information = st.text_area("Current information", placeholder="Describe what the app currently says")
+        suggested_correction = st.text_area("Suggested correction", placeholder="Describe the correction")
+        evidence_url = st.text_input("Evidence or reference URL (optional)")
+        details = st.text_area("Additional details")
+        submitted = st.form_submit_button("Submit Correction", type="primary")
+        if submitted:
+            message_parts = [details.strip()]
+            if current_information.strip():
+                message_parts.append(f"Current: {current_information.strip()}")
+            if suggested_correction.strip():
+                message_parts.append(f"Suggested: {suggested_correction.strip()}")
+            message = " | ".join(part for part in message_parts if part)
+            ok, result = submit_passenger_feedback(
+                feedback_type=correction_type,
+                route_code=route_code,
+                stop_name=stop_name,
+                message=message or suggested_correction or current_information,
+                current_information=current_information,
+                suggested_correction=suggested_correction,
+                evidence_url=evidence_url,
+            )
+            if ok:
+                st.success(result)
+            else:
+                st.error(result)
 # --- Main App Shell ---
 _render_navbar()
 
@@ -1614,10 +2299,22 @@ if page == "Home":
     _render_home_page()
 elif page == "Plan Journey":
     _render_plan_journey_page()
+elif page == "Bus Routes":
+    _render_bus_routes_page()
+elif page == "Areas & Stops":
+    _render_areas_page()
+elif page == "Fare Guide":
+    _render_fare_guide_page()
+elif page == "Saved Buses":
+    _render_saved_page()
 elif page == "AI Assistant":
     _render_ai_assistant_page()
 elif page == "Traffic Alerts":
     _render_traffic_alerts_page()
+elif page == "About Us":
+    _render_about_page()
+elif page == "Contact":
+    _render_contact_page()
 elif page == "Transport Information":
     _render_transport_info_page()
 

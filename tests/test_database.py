@@ -26,6 +26,12 @@ from src.database import (
     add_favourite,
     get_favourites,
     submit_passenger_feedback,
+    get_public_routes_directory,
+    get_public_areas_directory,
+    get_area_routes,
+    get_public_fare_summary,
+    get_passenger_feedback_queue,
+    moderate_passenger_feedback,
 )
 
 
@@ -189,6 +195,51 @@ def test_passenger_features_store_recent_favourites_and_feedback(tmp_path: Path)
         db_path=db_file,
     )
     assert ok
+
+
+def test_public_directory_and_correction_moderation(tmp_path: Path) -> None:
+    db_file = tmp_path / "public.db"
+    init_db(db_path=db_file, seed_demo=True)
+    df = pd.DataFrame(
+        [
+            {"route_code": "PUBLIC-1", "route_name": "Test Real Route", "vehicle_type": "Bus",
+             "stop_order": 1, "stop_name": "Saddar", "area_name": "Saddar",
+             "latitude": 24.854, "longitude": 67.017, "fare_pkr": None,
+             "fare_verified": 0, "is_demo": 0, "data_category": "Unverified",
+             "verification_status": "Unverified", "source_name": "Test"},
+            {"route_code": "PUBLIC-1", "route_name": "Test Real Route", "vehicle_type": "Bus",
+             "stop_order": 2, "stop_name": "NIPA Chowrangi", "area_name": "Gulshan",
+             "latitude": 24.918, "longitude": 67.097, "fare_pkr": None,
+             "fare_verified": 0, "is_demo": 0, "data_category": "Unverified",
+             "verification_status": "Unverified", "source_name": "Test"},
+        ]
+    )
+    ok, _, _ = import_routes_dataframe(df, db_path=db_file)
+    assert ok
+    routes = get_public_routes_directory(query="PUBLIC", db_path=db_file)
+    assert [route["route_code"] for route in routes] == ["PUBLIC-1"]
+    areas = get_public_areas_directory(query="Saddar", db_path=db_file)
+    assert areas
+    area_routes = get_area_routes("Saddar", db_path=db_file)
+    assert area_routes
+    assert get_public_fare_summary(db_path=db_file).empty
+
+    ok, _ = submit_passenger_feedback(
+        feedback_type="Incorrect route",
+        route_code="PUBLIC-1",
+        stop_name="Saddar",
+        message="Please review the route sequence.",
+        current_information="Old sequence",
+        suggested_correction="Corrected sequence",
+        evidence_url="https://example.org/evidence",
+        db_path=db_file,
+    )
+    assert ok
+    queue = get_passenger_feedback_queue(db_path=db_file)
+    assert queue and queue[0]["suggested_correction"] == "Corrected sequence"
+    ok, _ = moderate_passenger_feedback(queue[0]["id"], "Approved", "Reviewed", db_path=db_file)
+    assert ok
+    assert get_passenger_feedback_queue(db_path=db_file) == []
 
 
 def test_coordinate_walking_links_are_not_marked_verified(tmp_path: Path) -> None:

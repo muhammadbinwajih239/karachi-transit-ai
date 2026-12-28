@@ -93,6 +93,15 @@ The goal is to make transport information easier to explore and understand, whil
 - Ask transport-related questions in English or Roman Urdu.
 - Get explanations based on the stops, route options, and alert context available to the application.
 - Uses the official Google GenAI Python SDK to connect to Gemini when an API key is configured.
+
+### 4. Public route and area directories
+
+- Browse real, non-demo routes with route numbers, categories, terminals and ordered stops.
+- Open individual route detail pages with source, freshness and coordinate status.
+- Search areas and stops by name or alias and navigate to all routes serving a location.
+- Use the fare guide to view only fares that are marked verified in SQLite.
+- Save routes and journeys in the browser or the local application database.
+- Submit route corrections through a passenger moderation form; reports require admin approval and never become verified automatically.
 - Includes an offline fallback when the Gemini API is unavailable or no key is configured.
 - Sanitizes API errors to avoid exposing credential values in user-facing messages.
 
